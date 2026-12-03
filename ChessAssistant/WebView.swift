@@ -8,6 +8,7 @@ struct WebView: UIViewRepresentable {
     @Binding var progress: Double
     @Binding var errorText: String?
     let reloadTrigger: Int
+    let menuTrigger: Int
 
     func makeCoordinator() -> Coordinator {
         Coordinator(isLoading: $isLoading, progress: $progress, errorText: $errorText)
@@ -77,6 +78,18 @@ struct WebView: UIViewRepresentable {
             req.timeoutInterval = 20
             uiView.load(req)
         }
+        if context.coordinator.lastMenuTrigger != menuTrigger {
+            context.coordinator.lastMenuTrigger = menuTrigger
+            let js = """
+            (function(){
+                if (!window.__caGui) return;
+                var st = window.__caGui.state && window.__caGui.state();
+                if (st && st.visible) { window.__caGui.close(); }
+                else { window.__caGui.open(); }
+            })();
+            """
+            uiView.evaluateJavaScript(js, completionHandler: nil)
+        }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
@@ -84,6 +97,7 @@ struct WebView: UIViewRepresentable {
         @Binding var progress: Double
         @Binding var errorText: String?
         var lastReloadTrigger = 0
+        var lastMenuTrigger = 0
         private weak var mainWebView: WKWebView?
         private var progressObs: NSKeyValueObservation?
         private let engine = StockfishEngine()
@@ -115,6 +129,14 @@ struct WebView: UIViewRepresentable {
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.name == "sfIn", let cmd = message.body as? String else { return }
             engine.send(cmd)
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if let scheme = navigationAction.request.url?.scheme, scheme == "ca" {
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

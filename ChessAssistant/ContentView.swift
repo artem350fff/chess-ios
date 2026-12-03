@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var reloadTrigger = 0
+    @State private var menuTrigger = 0
     @State private var isLoading = true
     @State private var progress: Double = 0
     @State private var errorText: String?
@@ -20,6 +21,10 @@ struct ContentView: View {
                         .foregroundColor(.secondary)
                 }
                 Spacer()
+                Button(action: { menuTrigger += 1 }) {
+                    Label("Mod", systemImage: "slider.horizontal.3")
+                        .font(.subheadline)
+                }
                 Button(action: { reloadTrigger += 1 }) {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -47,7 +52,8 @@ struct ContentView: View {
                 isLoading: $isLoading,
                 progress: $progress,
                 errorText: $errorText,
-                reloadTrigger: reloadTrigger
+                reloadTrigger: reloadTrigger,
+                menuTrigger: menuTrigger
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea(edges: .bottom)
