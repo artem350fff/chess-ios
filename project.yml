@@ -10,17 +10,20 @@ targets:
     sources:
       - path: ChessAssistant
         excludes:
-          - "Assets/*.js"
-          - "Assets/*.webp"
-          - "Assets/*.jpg"
-    resources:
+          - "Assets/**"
       - path: ChessAssistant/Assets/stockfish.js
+        buildPhase: resources
       - path: ChessAssistant/Assets/cheat.js
+        buildPhase: resources
       - path: ChessAssistant/Assets/gui.js
+        buildPhase: resources
       - path: ChessAssistant/Assets/board.webp
+        buildPhase: resources
       - path: ChessAssistant/Assets/profile.jpg
+        buildPhase: resources
     settings:
       base:
+        GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
