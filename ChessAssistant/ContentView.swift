@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @State private var reloadTrigger = 0
     @State private var menuTrigger = 0
+    @State private var backTrigger = 0
     @State private var isLoading = true
     @State private var progress: Double = 0
     @State private var errorText: String?
@@ -30,6 +31,9 @@ struct ContentView: View {
                         .scaleEffect(0.8)
                 }
                 Spacer()
+                Button(action: { backTrigger += 1 }) {
+                    Image(systemName: "chevron.left")
+                }
                 Button(action: { menuTrigger += 1 }) {
                     Label("Mod", systemImage: "slider.horizontal.3")
                         .font(.subheadline)
@@ -68,7 +72,8 @@ struct ContentView: View {
                     toColor: $toColor,
                     arrowColor: $arrowColor,
                     reloadTrigger: reloadTrigger,
-                    menuTrigger: menuTrigger
+                    menuTrigger: menuTrigger,
+                    backTrigger: backTrigger
                 )
 
                 HintOverlayView(

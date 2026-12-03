@@ -133,6 +133,23 @@ struct HintOverlayView: View {
                                 context.fill(head, with: .color(color))
                             }
                         }
+
+                        if state.multi {
+                            ForEach(state.arrows) { item in
+                                if !item.label.isEmpty {
+                                    let mx = (item.to.x + item.to.w / 2 - state.ox) * sx
+                                    let my = (item.to.y + item.to.h / 2 - state.oy) * sy
+                                    Text(item.label)
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 1)
+                                        .background(Color.black.opacity(0.75))
+                                        .cornerRadius(4)
+                                        .position(x: mx, y: my - 12)
+                                }
+                            }
+                        }
                     }
                 }
             }

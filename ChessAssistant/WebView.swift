@@ -14,6 +14,7 @@ struct WebView: UIViewRepresentable {
     @Binding var arrowColor: String
     let reloadTrigger: Int
     let menuTrigger: Int
+    let backTrigger: Int
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -104,6 +105,10 @@ struct WebView: UIViewRepresentable {
             """
             uiView.evaluateJavaScript(js, completionHandler: nil)
         }
+        if context.coordinator.lastBackTrigger != backTrigger {
+            context.coordinator.lastBackTrigger = backTrigger
+            if uiView.canGoBack { uiView.goBack() }
+        }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
@@ -117,6 +122,8 @@ struct WebView: UIViewRepresentable {
         @Binding var arrowColor: String
         var lastReloadTrigger = 0
         var lastMenuTrigger = 0
+        var lastBackTrigger = 0
+        private var lastConfigJSON: String?
         private weak var mainWebView: WKWebView?
         private var progressObs: NSKeyValueObservation?
         private var hintTimer: Timer?
@@ -253,6 +260,7 @@ struct WebView: UIViewRepresentable {
                     }
                     if let data = try? JSONSerialization.data(withJSONObject: dict),
                        let json = String(data: data, encoding: .utf8) {
+                        self.lastConfigJSON = json
                         webView.evaluateJavaScript("window.__ca && window.__ca.setConfig(\(json));", completionHandler: nil)
                     }
                 }
@@ -272,6 +280,9 @@ struct WebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             DispatchQueue.main.async {
                 self.isLoading = false
+            }
+            if let json = lastConfigJSON {
+                webView.evaluateJavaScript("window.__ca && window.__ca.setConfig(\(json));", completionHandler: nil)
             }
         }
 
