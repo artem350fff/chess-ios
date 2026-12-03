@@ -1935,7 +1935,7 @@
             arrows.push({
                 from: squareRect(d.mv.slice(0, 2), g),
                 to: squareRect(d.mv.slice(2, 4), g),
-                label: CF.config.multi ? String(d.acc) : '',
+                label: (d.acc != null ? String(d.acc) + '%' : ''),
                 main: !!d.main
             });
         }

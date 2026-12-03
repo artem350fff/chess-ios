@@ -9,15 +9,13 @@ struct HintRect: Equatable {
 }
 
 struct HintArrow: Equatable, Identifiable {
-    let id = UUID()
+    let index: Int
     let from: HintRect
     let to: HintRect
     let label: String
     let main: Bool
 
-    static func == (lhs: HintArrow, rhs: HintArrow) -> Bool {
-        lhs.from == rhs.from && lhs.to == rhs.to && lhs.label == rhs.label && lhs.main == rhs.main
-    }
+    var id: String { "\(index)-\(main)-\(label)" }
 }
 
 struct HintState: Equatable {
@@ -35,125 +33,184 @@ struct HintOverlayView: View {
     let fromColorHex: String
     let toColorHex: String
     let arrowColorHex: String
+    let visible: Bool
+
+    private static let variantPalette = [
+        "#14B8A6", // 0: Teal (main fallback)
+        "#F59E0B", // 1: Amber
+        "#8B5CF6", // 2: Violet
+        "#F43F5E", // 3: Rose
+        "#38BDF8", // 4: Sky
+        "#10B981"  // 5: Emerald
+    ]
+
+    private func variantColors(index: Int, isMain: Bool) -> (from: Color, to: Color, arrow: Color) {
+        if index == 0 || isMain {
+            return (Color(hex: fromColorHex), Color(hex: toColorHex), Color(hex: arrowColorHex))
+        }
+        let hex = Self.variantPalette[index % Self.variantPalette.count]
+        let c = Color(hex: hex)
+        return (c, c, c)
+    }
 
     var body: some View {
         GeometryReader { geo in
-            if let state = hintState, state.viewW > 0, state.viewH > 0 {
+            if visible, let state = hintState, state.viewW > 10, state.viewH > 10, !state.arrows.isEmpty {
                 let sx = geo.size.width / state.viewW
                 let sy = geo.size.height / state.viewH
 
                 ZStack {
-                    if state.mode == "squares" {
-                        ForEach(state.arrows) { item in
-                            let opacity: Double = item.main ? 0.45 : 0.22
-                            let fRect = CGRect(
-                                x: (item.from.x - state.ox) * sx,
-                                y: (item.from.y - state.oy) * sy,
-                                width: item.from.w * sx,
-                                height: item.from.h * sy
+                    // 1. Square highlights (always subtle in arrows mode, stronger in squares mode)
+                    ForEach(Array(state.arrows.enumerated()), id: \.element.id) { idx, item in
+                        let colors = variantColors(index: idx, isMain: item.main)
+                        let fRect = CGRect(
+                            x: (item.from.x - state.ox) * sx,
+                            y: (item.from.y - state.oy) * sy,
+                            width: item.from.w * sx,
+                            height: item.from.h * sy
+                        )
+                        let tRect = CGRect(
+                            x: (item.to.x - state.ox) * sx,
+                            y: (item.to.y - state.oy) * sy,
+                            width: item.to.w * sx,
+                            height: item.to.h * sy
+                        )
+
+                        if state.mode == "squares" {
+                            let fillOp: Double = item.main ? 0.34 : 0.20
+                            let strokeOp: Double = item.main ? 0.92 : 0.65
+                            let lw: CGFloat = item.main ? 2.5 : 1.5
+
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(colors.from.opacity(fillOp))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .stroke(colors.from.opacity(strokeOp), lineWidth: lw)
+                                )
+                                .frame(width: max(4, fRect.width - 2), height: max(4, fRect.height - 2))
+                                .position(x: fRect.midX, y: fRect.midY)
+
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(colors.to.opacity(fillOp))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .stroke(colors.to.opacity(strokeOp), lineWidth: lw)
+                                )
+                                .frame(width: max(4, tRect.width - 2), height: max(4, tRect.height - 2))
+                                .position(x: tRect.midX, y: tRect.midY)
+                        } else if item.main {
+                            RoundedRectangle(cornerRadius: 5)
+                                .stroke(colors.to.opacity(0.65), lineWidth: 2)
+                                .frame(width: max(4, tRect.width - 2), height: max(4, tRect.height - 2))
+                                .position(x: tRect.midX, y: tRect.midY)
+                        }
+                    }
+
+                    // 2. Directional arrows (drawn second-to-first so main move sits on top)
+                    Canvas { context, _ in
+                        let items = Array(state.arrows.enumerated()).reversed()
+                        for (idx, item) in items {
+                            let colors = variantColors(index: idx, isMain: item.main)
+                            let p1 = CGPoint(
+                                x: (item.from.x + item.from.w / 2 - state.ox) * sx,
+                                y: (item.from.y + item.from.h / 2 - state.oy) * sy
                             )
+                            let p2 = CGPoint(
+                                x: (item.to.x + item.to.w / 2 - state.ox) * sx,
+                                y: (item.to.y + item.to.h / 2 - state.oy) * sy
+                            )
+                            let dx = p2.x - p1.x
+                            let dy = p2.y - p1.y
+                            let dist = hypot(dx, dy)
+                            guard dist > 2 else { continue }
+                            let angle = atan2(dy, dx)
+
+                            let sqSize = max(16, min(item.from.w * sx, 80))
+                            let lineWidth: CGFloat = item.main ? max(5, sqSize * 0.14) : max(3.5, sqSize * 0.10)
+                            let headLen: CGFloat = item.main ? max(14, sqSize * 0.36) : max(11, sqSize * 0.28)
+                            let alpha: Double = item.main ? 0.90 : 0.72
+
+                            let startPt = CGPoint(
+                                x: p1.x + cos(angle) * (sqSize * 0.12),
+                                y: p1.y + sin(angle) * (sqSize * 0.12)
+                            )
+                            let shaftEnd = CGPoint(
+                                x: p2.x - cos(angle) * (headLen * 0.65),
+                                y: p2.y - sin(angle) * (headLen * 0.65)
+                            )
+
+                            var shaft = Path()
+                            shaft.move(to: startPt)
+                            shaft.addLine(to: shaftEnd)
+
+                            // Subtle dark outline for high contrast on both light/dark squares
+                            context.stroke(
+                                shaft,
+                                with: .color(Color.black.opacity(0.45)),
+                                style: StrokeStyle(lineWidth: lineWidth + 2.5, lineCap: .round)
+                            )
+                            context.stroke(
+                                shaft,
+                                with: .color(colors.arrow.opacity(alpha)),
+                                style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                            )
+
+                            var head = Path()
+                            head.move(to: p2)
+                            head.addLine(to: CGPoint(
+                                x: p2.x - headLen * cos(angle - .pi / 6),
+                                y: p2.y - headLen * sin(angle - .pi / 6)
+                            ))
+                            head.addLine(to: CGPoint(
+                                x: p2.x - headLen * cos(angle + .pi / 6),
+                                y: p2.y - headLen * sin(angle + .pi / 6)
+                            ))
+                            head.closeSubpath()
+
+                            context.stroke(
+                                head,
+                                with: .color(Color.black.opacity(0.45)),
+                                style: StrokeStyle(lineWidth: 2, lineJoin: .round)
+                            )
+                            context.fill(head, with: .color(colors.arrow.opacity(alpha)))
+                        }
+                    }
+
+                    // 3. Accuracy badges (always shown!)
+                    ForEach(Array(state.arrows.enumerated()), id: \.element.id) { idx, item in
+                        if !item.label.isEmpty {
+                            let colors = variantColors(index: idx, isMain: item.main)
                             let tRect = CGRect(
                                 x: (item.to.x - state.ox) * sx,
                                 y: (item.to.y - state.oy) * sy,
                                 width: item.to.w * sx,
                                 height: item.to.h * sy
                             )
-
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(Color(hex: fromColorHex).opacity(opacity))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .stroke(Color(hex: fromColorHex).opacity(0.9), lineWidth: item.main ? 2.5 : 1.5)
+                            let badgeText = state.arrows.count > 1 ? "#\(idx + 1) \(item.label)" : item.label
+                            Text(badgeText)
+                                .font(.system(size: 10, weight: .heavy, design: .rounded))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.black.opacity(0.78))
+                                        .overlay(
+                                            Capsule()
+                                                .stroke(colors.arrow.opacity(0.95), lineWidth: 1.2)
+                                        )
                                 )
-                                .frame(width: fRect.width, height: fRect.height)
-                                .position(x: fRect.midX, y: fRect.midY)
-
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(Color(hex: toColorHex).opacity(opacity))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .stroke(Color(hex: toColorHex).opacity(0.9), lineWidth: item.main ? 2.5 : 1.5)
+                                .shadow(color: .black.opacity(0.4), radius: 2, y: 1)
+                                .position(
+                                    x: min(max(24, tRect.maxX - 10), geo.size.width - 24),
+                                    y: max(12, tRect.minY + 8)
                                 )
-                                .frame(width: tRect.width, height: tRect.height)
-                                .position(x: tRect.midX, y: tRect.midY)
-
-                            if !item.label.isEmpty {
-                                Text(item.label)
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1)
-                                    .background(Color.black.opacity(0.75))
-                                    .cornerRadius(4)
-                                    .position(x: tRect.maxX - 12, y: tRect.minY + 10)
-                            }
-                        }
-                    } else {
-                        Canvas { context, _ in
-                            for item in state.arrows {
-                                let p1 = CGPoint(
-                                    x: (item.from.x + item.from.w / 2 - state.ox) * sx,
-                                    y: (item.from.y + item.from.h / 2 - state.oy) * sy
-                                )
-                                let p2 = CGPoint(
-                                    x: (item.to.x + item.to.w / 2 - state.ox) * sx,
-                                    y: (item.to.y + item.to.h / 2 - state.oy) * sy
-                                )
-                                let color = Color(hex: arrowColorHex).opacity(item.main ? 0.88 : 0.42)
-                                let lineWidth: CGFloat = item.main ? 7 : 4.5
-                                let headLen: CGFloat = item.main ? 18 : 13
-
-                                let dx = p2.x - p1.x
-                                let dy = p2.y - p1.y
-                                let dist = hypot(dx, dy)
-                                guard dist > 1 else { continue }
-                                let angle = atan2(dy, dx)
-
-                                let shaftEnd = CGPoint(
-                                    x: p2.x - cos(angle) * (headLen * 0.65),
-                                    y: p2.y - sin(angle) * (headLen * 0.65)
-                                )
-
-                                var path = Path()
-                                path.move(to: p1)
-                                path.addLine(to: shaftEnd)
-                                context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-
-                                var head = Path()
-                                head.move(to: p2)
-                                head.addLine(to: CGPoint(
-                                    x: p2.x - headLen * cos(angle - .pi / 6),
-                                    y: p2.y - headLen * sin(angle - .pi / 6)
-                                ))
-                                head.addLine(to: CGPoint(
-                                    x: p2.x - headLen * cos(angle + .pi / 6),
-                                    y: p2.y - headLen * sin(angle + .pi / 6)
-                                ))
-                                head.closeSubpath()
-                                context.fill(head, with: .color(color))
-                            }
-                        }
-
-                        if state.multi {
-                            ForEach(state.arrows) { item in
-                                if !item.label.isEmpty {
-                                    let mx = (item.to.x + item.to.w / 2 - state.ox) * sx
-                                    let my = (item.to.y + item.to.h / 2 - state.oy) * sy
-                                    Text(item.label)
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundColor(.white)
-                                        .padding(.horizontal, 4)
-                                        .padding(.vertical, 1)
-                                        .background(Color.black.opacity(0.75))
-                                        .cornerRadius(4)
-                                        .position(x: mx, y: my - 12)
-                                }
-                            }
                         }
                     }
                 }
             }
         }
+        .clipped()
         .allowsHitTesting(false)
     }
 }

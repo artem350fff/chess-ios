@@ -13,6 +13,7 @@ struct WebView: UIViewRepresentable {
     @Binding var toColor: String
     @Binding var arrowColor: String
     @Binding var evalRatio: Double
+    @Binding var evalText: String
     @Binding var autoActive: Bool
     @Binding var debugStatus: String
     let reloadTrigger: Int
@@ -30,6 +31,7 @@ struct WebView: UIViewRepresentable {
             toColor: $toColor,
             arrowColor: $arrowColor,
             evalRatio: $evalRatio,
+            evalText: $evalText,
             autoActive: $autoActive,
             debugStatus: $debugStatus
         )
@@ -38,7 +40,14 @@ struct WebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        config.ignoresViewportScaleLimits = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        // Media was the classic "black screen" case: an ad/inline video element
+        // autoplays, never gets a user gesture, and the whole page stays a black
+        // rectangle. Allow playback without gesture so the element paints normally.
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.allowsAirPlayForMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = true
 
         let contentController = config.userContentController
         contentController.add(context.coordinator, name: "sfIn")
@@ -84,6 +93,15 @@ struct WebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        // Never let the web area fall back to the black "under page" colour.
+        // In dark mode WKWebView paints black whenever the page has not painted
+        // yet or its WebContent process died, which is what looked like a black
+        // screen when a game page was opening.
+        webView.isOpaque = false
+        webView.backgroundColor = .white
+        webView.scrollView.backgroundColor = .white
+        webView.underPageBackgroundColor = .white
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
@@ -129,6 +147,7 @@ struct WebView: UIViewRepresentable {
         @Binding var toColor: String
         @Binding var arrowColor: String
         @Binding var evalRatio: Double
+        @Binding var evalText: String
         @Binding var autoActive: Bool
         @Binding var debugStatus: String
         var lastReloadTrigger = 0
@@ -150,6 +169,7 @@ struct WebView: UIViewRepresentable {
             toColor: Binding<String>,
             arrowColor: Binding<String>,
             evalRatio: Binding<Double>,
+            evalText: Binding<String>,
             autoActive: Binding<Bool>,
             debugStatus: Binding<String>
         ) {
@@ -162,6 +182,7 @@ struct WebView: UIViewRepresentable {
             _toColor = toColor
             _arrowColor = arrowColor
             _evalRatio = evalRatio
+            _evalText = evalText
             _autoActive = autoActive
             _debugStatus = debugStatus
             super.init()
@@ -190,8 +211,12 @@ struct WebView: UIViewRepresentable {
             guard let val = Double(parts[idx + 2]) else { return }
             if kind == "cp" {
                 evalRatio = 1.0 / (1.0 + exp(-val / 400.0))
+                let pawns = val / 100.0
+                evalText = pawns >= 0 ? String(format: "+%.1f", pawns) : String(format: "%.1f", pawns)
             } else if kind == "mate" {
                 evalRatio = val > 0 ? 0.98 : 0.02
+                let m = Int(val)
+                evalText = m > 0 ? "M\(m)" : "-M\(abs(m))"
             }
         }
 
@@ -208,7 +233,7 @@ struct WebView: UIViewRepresentable {
                 }
             }
             hintTimer?.invalidate()
-            hintTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            hintTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
                 self?.pollHints()
             }
         }
@@ -262,7 +287,7 @@ struct WebView: UIViewRepresentable {
                     let oy = (viewDict["oy"] as? NSNumber)?.doubleValue ?? 0
                     let multi = (dict["multi"] as? Bool) ?? false
 
-                    let arrows: [HintArrow] = rawArrows.compactMap { item in
+                    let arrows: [HintArrow] = rawArrows.enumerated().compactMap { idx, item in
                         guard let f = item["from"] as? [String: Any],
                               let t = item["to"] as? [String: Any],
                               let fx = (f["x"] as? NSNumber)?.doubleValue,
@@ -276,6 +301,7 @@ struct WebView: UIViewRepresentable {
                         let label = (item["label"] as? String) ?? ""
                         let main = (item["main"] as? Bool) ?? false
                         return HintArrow(
+                            index: idx,
                             from: HintRect(x: fx, y: fy, w: fw, h: fh),
                             to: HintRect(x: tx, y: ty, w: tw, h: th),
                             label: label,

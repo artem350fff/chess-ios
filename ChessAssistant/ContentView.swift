@@ -14,9 +14,11 @@ struct ContentView: View {
     @State private var toColor = "#14B8A6"
     @State private var arrowColor = "#14B8A6"
     @State private var evalRatio: Double = 0.5
+    @State private var evalText: String = "0.0"
     @State private var autoActive = false
     @State private var debugStatus = ""
     @State private var isBarCollapsed = false
+    @State private var hintsVisible = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,43 +27,47 @@ struct ContentView: View {
                     Text("CA")
                         .font(.headline)
                     Text(engineReady ? "SF: OK" : "SF: ...")
-                        .font(.caption2)
+                        .font(.caption2.bold())
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(engineReady ? Color.green.opacity(0.25) : Color.orange.opacity(0.25))
+                        .background(engineReady ? Color.green.opacity(0.22) : Color.orange.opacity(0.22))
                         .foregroundColor(engineReady ? .green : .orange)
-                        .cornerRadius(4)
-                    if !debugStatus.isEmpty {
-                        Text(debugStatus)
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                    }
+                        .cornerRadius(5)
+                    Text(evalText)
+                        .font(.caption2.monospacedDigit().bold())
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.18))
+                        .cornerRadius(5)
                     if let hs = hintState, !hs.arrows.isEmpty {
                         Text("H:\(hs.arrows.count)")
-                            .font(.caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.teal.opacity(0.25))
-                            .foregroundColor(.teal)
-                            .cornerRadius(4)
-                    }
-                    if autoActive {
-                        Text("A")
                             .font(.caption2.bold())
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(Color.blue.opacity(0.25))
+                            .background(Color.teal.opacity(0.22))
+                            .foregroundColor(.teal)
+                            .cornerRadius(5)
+                    }
+                    if autoActive {
+                        Text("AUTO")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.blue.opacity(0.22))
                             .foregroundColor(.blue)
-                            .cornerRadius(4)
+                            .cornerRadius(5)
                     }
                     if isLoading {
                         ProgressView()
-                            .scaleEffect(0.8)
+                            .scaleEffect(0.75)
                     }
                     Spacer()
                     Button(action: { backTrigger += 1 }) {
                         Image(systemName: "chevron.left")
+                    }
+                    Button(action: { hintsVisible.toggle() }) {
+                        Image(systemName: hintsVisible ? "eye" : "eye.slash")
+                            .foregroundColor(hintsVisible ? .primary : .secondary)
                     }
                     Button(action: { menuTrigger += 1 }) {
                         Label("Mod", systemImage: "slider.horizontal.3")
@@ -74,7 +80,7 @@ struct ContentView: View {
                         Image(systemName: "chevron.up")
                     }
                 }
-                .padding(.horizontal)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(Color(.systemBackground))
 
@@ -105,6 +111,7 @@ struct ContentView: View {
                     toColor: $toColor,
                     arrowColor: $arrowColor,
                     evalRatio: $evalRatio,
+                    evalText: $evalText,
                     autoActive: $autoActive,
                     debugStatus: $debugStatus,
                     reloadTrigger: reloadTrigger,
@@ -116,7 +123,8 @@ struct ContentView: View {
                     hintState: hintState,
                     fromColorHex: fromColor,
                     toColorHex: toColor,
-                    arrowColorHex: arrowColor
+                    arrowColorHex: arrowColor,
+                    visible: hintsVisible
                 )
 
                 // Minimalist 3pt Eval Bar along the left edge
@@ -124,7 +132,7 @@ struct ContentView: View {
                     VStack(spacing: 0) {
                         Color.black.opacity(0.65)
                             .frame(height: geo.size.height * (1.0 - evalRatio))
-                        Color.white.opacity(0.85)
+                        Color.white.opacity(0.90)
                             .frame(height: geo.size.height * evalRatio)
                     }
                     .frame(width: 3)
@@ -134,6 +142,19 @@ struct ContentView: View {
 
                 if isBarCollapsed {
                     HStack(spacing: 6) {
+                        Text(evalText)
+                            .font(.caption2.monospacedDigit().bold())
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 5)
+                            .background(.ultraThinMaterial)
+                            .clipShape(Capsule())
+                        Button(action: { hintsVisible.toggle() }) {
+                            Image(systemName: hintsVisible ? "eye" : "eye.slash")
+                                .font(.caption)
+                                .padding(8)
+                                .background(.ultraThinMaterial)
+                                .clipShape(Circle())
+                        }
                         Button(action: { menuTrigger += 1 }) {
                             Image(systemName: "slider.horizontal.3")
                                 .font(.caption)
