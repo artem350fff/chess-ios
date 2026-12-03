@@ -14,6 +14,7 @@ struct WebView: UIViewRepresentable {
     @Binding var arrowColor: String
     @Binding var evalRatio: Double
     @Binding var autoActive: Bool
+    @Binding var debugStatus: String
     let reloadTrigger: Int
     let menuTrigger: Int
     let backTrigger: Int
@@ -29,7 +30,8 @@ struct WebView: UIViewRepresentable {
             toColor: $toColor,
             arrowColor: $arrowColor,
             evalRatio: $evalRatio,
-            autoActive: $autoActive
+            autoActive: $autoActive,
+            debugStatus: $debugStatus
         )
     }
 
@@ -58,8 +60,9 @@ struct WebView: UIViewRepresentable {
             function attach() {
                 if (window.__ca && typeof window.__ca.attachEngine === 'function') {
                     window.__ca.attachEngine(function(cmd) {
+                        var text = (cmd && typeof cmd === 'object' && typeof cmd.data === 'string') ? cmd.data : String(cmd);
                         if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.sfIn) {
-                            window.webkit.messageHandlers.sfIn.postMessage(String(cmd));
+                            window.webkit.messageHandlers.sfIn.postMessage(text);
                         }
                     });
                     return true;
@@ -127,11 +130,11 @@ struct WebView: UIViewRepresentable {
         @Binding var arrowColor: String
         @Binding var evalRatio: Double
         @Binding var autoActive: Bool
+        @Binding var debugStatus: String
         var lastReloadTrigger = 0
         var lastMenuTrigger = 0
         var lastBackTrigger = 0
         private var lastConfigJSON: String?
-        private var lastGuiCfgJSON: String?
         private weak var mainWebView: WKWebView?
         private var progressObs: NSKeyValueObservation?
         private var hintTimer: Timer?
@@ -147,7 +150,8 @@ struct WebView: UIViewRepresentable {
             toColor: Binding<String>,
             arrowColor: Binding<String>,
             evalRatio: Binding<Double>,
-            autoActive: Binding<Bool>
+            autoActive: Binding<Bool>,
+            debugStatus: Binding<String>
         ) {
             _isLoading = isLoading
             _progress = progress
@@ -159,6 +163,7 @@ struct WebView: UIViewRepresentable {
             _arrowColor = arrowColor
             _evalRatio = evalRatio
             _autoActive = autoActive
+            _debugStatus = debugStatus
             super.init()
 
             engine.onReady = { [weak self] in
@@ -221,7 +226,8 @@ struct WebView: UIViewRepresentable {
                     }
                 }
                 var hint = (window.__ca && window.__ca.getHintState) ? window.__ca.getHintState() : null;
-                return JSON.stringify({ guiCfg: guiCfg, hint: hint });
+                var st = !window.__ca ? 'no __ca' : (!window.__ca.engineSend ? 'no eng' : (window.__ca.getGuiState ? window.__ca.getGuiState().status : 'ok'));
+                return JSON.stringify({ guiCfg: guiCfg, hint: hint, st: st });
             })();
             """
             wv.evaluateJavaScript(js) { [weak self] result, _ in
@@ -231,6 +237,9 @@ struct WebView: UIViewRepresentable {
                           let data = jsonStr.data(using: .utf8),
                           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                         return
+                    }
+                    if let st = root["st"] as? String {
+                        self.debugStatus = st
                     }
 
                     if let guiCfg = root["guiCfg"] as? [String: Any] {
