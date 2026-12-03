@@ -224,12 +224,12 @@ struct WebView: UIViewRepresentable {
                               let t = item["to"] as? [String: Any],
                               let fx = (f["x"] as? NSNumber)?.doubleValue,
                               let fy = (f["y"] as? NSNumber)?.doubleValue,
-                              let fw = (f["w"] as? NSNumber)?.doubleValue,
-                              let fh = (f["h"] as? NSNumber)?.doubleValue,
+                              let fw = (f["w"] as? NSNumber)?.doubleValue ?? (f["s"] as? NSNumber)?.doubleValue,
+                              let fh = (f["h"] as? NSNumber)?.doubleValue ?? (f["s"] as? NSNumber)?.doubleValue,
                               let tx = (t["x"] as? NSNumber)?.doubleValue,
                               let ty = (t["y"] as? NSNumber)?.doubleValue,
-                              let tw = (t["w"] as? NSNumber)?.doubleValue,
-                              let th = (t["h"] as? NSNumber)?.doubleValue else { return nil }
+                              let tw = (t["w"] as? NSNumber)?.doubleValue ?? (t["s"] as? NSNumber)?.doubleValue,
+                              let th = (t["h"] as? NSNumber)?.doubleValue ?? (t["s"] as? NSNumber)?.doubleValue else { return nil }
                         let label = (item["label"] as? String) ?? ""
                         let main = (item["main"] as? Bool) ?? false
                         return HintArrow(
