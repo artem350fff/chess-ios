@@ -132,7 +132,27 @@ struct WebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            if let scheme = navigationAction.request.url?.scheme, scheme == "ca" {
+            if let url = navigationAction.request.url, url.scheme == "ca" {
+                if url.host == "cfg",
+                   let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
+                    let intKeys: Set<String> = ["accuracy", "rating", "autoMode"]
+                    let boolKeys: Set<String> = ["accuracyOn", "multi", "arrows", "auto", "timing", "focusPause", "weakMoves", "proctorGuard"]
+                    var dict: [String: Any] = [:]
+                    for item in items {
+                        let val = item.value ?? ""
+                        if intKeys.contains(item.name), let n = Int(val) {
+                            dict[item.name] = n
+                        } else if boolKeys.contains(item.name) {
+                            dict[item.name] = (val == "1" || val == "true")
+                        } else {
+                            dict[item.name] = val
+                        }
+                    }
+                    if let data = try? JSONSerialization.data(withJSONObject: dict),
+                       let json = String(data: data, encoding: .utf8) {
+                        webView.evaluateJavaScript("window.__ca && window.__ca.setConfig(\(json));", completionHandler: nil)
+                    }
+                }
                 decisionHandler(.cancel)
                 return
             }
