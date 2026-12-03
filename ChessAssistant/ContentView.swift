@@ -14,6 +14,7 @@ struct ContentView: View {
     @State private var toColor = "#14B8A6"
     @State private var arrowColor = "#14B8A6"
     @State private var evalRatio: Double = 0.5
+    @State private var autoActive = false
     @State private var isBarCollapsed = false
 
     var body: some View {
@@ -29,6 +30,24 @@ struct ContentView: View {
                         .background(engineReady ? Color.green.opacity(0.25) : Color.orange.opacity(0.25))
                         .foregroundColor(engineReady ? .green : .orange)
                         .cornerRadius(4)
+                    if let hs = hintState, !hs.arrows.isEmpty {
+                        Text("H:\(hs.arrows.count)")
+                            .font(.caption2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.teal.opacity(0.25))
+                            .foregroundColor(.teal)
+                            .cornerRadius(4)
+                    }
+                    if autoActive {
+                        Text("A")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.blue.opacity(0.25))
+                            .foregroundColor(.blue)
+                            .cornerRadius(4)
+                    }
                     if isLoading {
                         ProgressView()
                             .scaleEffect(0.8)
@@ -79,6 +98,7 @@ struct ContentView: View {
                     toColor: $toColor,
                     arrowColor: $arrowColor,
                     evalRatio: $evalRatio,
+                    autoActive: $autoActive,
                     reloadTrigger: reloadTrigger,
                     menuTrigger: menuTrigger,
                     backTrigger: backTrigger

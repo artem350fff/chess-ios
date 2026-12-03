@@ -13,6 +13,7 @@ struct WebView: UIViewRepresentable {
     @Binding var toColor: String
     @Binding var arrowColor: String
     @Binding var evalRatio: Double
+    @Binding var autoActive: Bool
     let reloadTrigger: Int
     let menuTrigger: Int
     let backTrigger: Int
@@ -27,7 +28,8 @@ struct WebView: UIViewRepresentable {
             fromColor: $fromColor,
             toColor: $toColor,
             arrowColor: $arrowColor,
-            evalRatio: $evalRatio
+            evalRatio: $evalRatio,
+            autoActive: $autoActive
         )
     }
 
@@ -123,10 +125,12 @@ struct WebView: UIViewRepresentable {
         @Binding var toColor: String
         @Binding var arrowColor: String
         @Binding var evalRatio: Double
+        @Binding var autoActive: Bool
         var lastReloadTrigger = 0
         var lastMenuTrigger = 0
         var lastBackTrigger = 0
         private var lastConfigJSON: String?
+        private var lastGuiCfgJSON: String?
         private weak var mainWebView: WKWebView?
         private var progressObs: NSKeyValueObservation?
         private var hintTimer: Timer?
@@ -141,7 +145,8 @@ struct WebView: UIViewRepresentable {
             fromColor: Binding<String>,
             toColor: Binding<String>,
             arrowColor: Binding<String>,
-            evalRatio: Binding<Double>
+            evalRatio: Binding<Double>,
+            autoActive: Binding<Bool>
         ) {
             _isLoading = isLoading
             _progress = progress
@@ -152,6 +157,7 @@ struct WebView: UIViewRepresentable {
             _toColor = toColor
             _arrowColor = arrowColor
             _evalRatio = evalRatio
+            _autoActive = autoActive
             super.init()
 
             engine.onReady = { [weak self] in
@@ -203,10 +209,38 @@ struct WebView: UIViewRepresentable {
 
         private func pollHints() {
             guard let wv = mainWebView else { return }
-            wv.evaluateJavaScript("window.__ca && window.__ca.getHintState ? window.__ca.getHintState() : null;") { [weak self] result, _ in
+            let js = """
+            (function(){
+                var guiCfg = (window.__caGui && window.__caGui.state) ? window.__caGui.state().cfg : null;
+                var hint = (window.__ca && window.__ca.getHintState) ? window.__ca.getHintState() : null;
+                return JSON.stringify({ guiCfg: guiCfg, hint: hint });
+            })();
+            """
+            wv.evaluateJavaScript(js) { [weak self] result, _ in
                 DispatchQueue.main.async {
-                    guard let self else { return }
-                    guard let dict = result as? [String: Any],
+                    guard let self,
+                          let jsonStr = result as? String,
+                          let data = jsonStr.data(using: .utf8),
+                          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                        return
+                    }
+
+                    // Sync gui.js cfg -> cheat.js setConfig directly (never rely on ca://cfg)
+                    if let guiCfg = root["guiCfg"] as? [String: Any],
+                       let cfgData = try? JSONSerialization.data(withJSONObject: guiCfg, options: [.sortedKeys]),
+                       let cfgJson = String(data: cfgData, encoding: .utf8) {
+                        if let fc = guiCfg["fromColor"] as? String { self.fromColor = fc }
+                        if let tc = guiCfg["toColor"] as? String { self.toColor = tc }
+                        if let ac = guiCfg["arrowColor"] as? String { self.arrowColor = ac }
+                        self.autoActive = (guiCfg["auto"] as? Bool) ?? false
+                        if cfgJson != self.lastGuiCfgJSON {
+                            self.lastGuiCfgJSON = cfgJson
+                            self.lastConfigJSON = cfgJson
+                            wv.evaluateJavaScript("window.__ca && window.__ca.setConfig(\(cfgJson));", completionHandler: nil)
+                        }
+                    }
+
+                    guard let dict = root["hint"] as? [String: Any],
                           let mode = dict["mode"] as? String,
                           let rawArrows = dict["arrows"] as? [[String: Any]],
                           let viewDict = dict["view"] as? [String: Any],
