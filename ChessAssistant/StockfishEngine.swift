@@ -3,22 +3,32 @@ import Foundation
 import WebKit
 
 final class StockfishEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-    private var webView: WKWebView!
+    let webView: WKWebView
     private var isReady = false
     private var pendingCommands: [String] = []
     var onLine: ((String) -> Void)?
+    var onReady: (() -> Void)?
 
     override init() {
-        super.init()
         let config = WKWebViewConfiguration()
-        config.userContentController.add(self, name: "sfOut")
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
         let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: config)
-        wv.navigationDelegate = self
+        wv.alpha = 0.01
+        wv.isUserInteractionEnabled = false
         self.webView = wv
+        super.init()
 
-        if let url = Bundle.main.url(forResource: "stockfish_host", withExtension: "html"),
-           let html = try? String(contentsOf: url, encoding: .utf8) {
-            wv.loadHTMLString(html, baseURL: Bundle.main.bundleURL)
+        config.userContentController.add(self, name: "sfOut")
+        wv.navigationDelegate = self
+
+        if let url = Bundle.main.url(forResource: "stockfish_host", withExtension: "html") {
+            wv.loadFileURL(url, allowingReadAccessTo: Bundle.main.bundleURL)
+        }
+    }
+
+    func attach(to parentView: UIView) {
+        if webView.superview == nil {
+            parentView.addSubview(webView)
         }
     }
 
@@ -50,6 +60,9 @@ final class StockfishEngine: NSObject, WKScriptMessageHandler, WKNavigationDeleg
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "sfOut", let line = message.body as? String else { return }
+        if line == "uciok" {
+            onReady?()
+        }
         onLine?(line)
     }
 }

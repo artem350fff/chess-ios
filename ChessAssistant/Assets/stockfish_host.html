@@ -3,17 +3,33 @@
 <head><meta charset="utf-8"></head>
 <body>
 <script>
-window.postMessage = function(msg) {
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.sfOut) {
-        window.webkit.messageHandlers.sfOut.postMessage(String(msg));
+(function() {
+    var sendOut = function(msg) {
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.sfOut) {
+            window.webkit.messageHandlers.sfOut.postMessage(String(msg));
+        }
+    };
+    try {
+        Object.defineProperty(window, 'postMessage', {
+            value: sendOut,
+            writable: true,
+            configurable: true
+        });
+    } catch (e) {
+        window.postMessage = sendOut;
     }
-};
-window.__sfSend = function(cmd) {
-    if (typeof onmessage === 'function') {
-        onmessage({ data: String(cmd) });
-    }
-};
+    window.__sfSend = function(cmd) {
+        if (typeof onmessage === 'function') {
+            onmessage({ data: String(cmd) });
+        }
+    };
+})();
 </script>
 <script src="stockfish.js"></script>
+<script>
+if (typeof window.__sfSend === 'function') {
+    window.__sfSend('uci');
+}
+</script>
 </body>
 </html>

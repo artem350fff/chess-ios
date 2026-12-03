@@ -7,11 +7,25 @@ struct WebView: UIViewRepresentable {
     @Binding var isLoading: Bool
     @Binding var progress: Double
     @Binding var errorText: String?
+    @Binding var engineReady: Bool
+    @Binding var hintState: HintState?
+    @Binding var fromColor: String
+    @Binding var toColor: String
+    @Binding var arrowColor: String
     let reloadTrigger: Int
     let menuTrigger: Int
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(isLoading: $isLoading, progress: $progress, errorText: $errorText)
+        Coordinator(
+            isLoading: $isLoading,
+            progress: $progress,
+            errorText: $errorText,
+            engineReady: $engineReady,
+            hintState: $hintState,
+            fromColor: $fromColor,
+            toColor: $toColor,
+            arrowColor: $arrowColor
+        )
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -96,17 +110,43 @@ struct WebView: UIViewRepresentable {
         @Binding var isLoading: Bool
         @Binding var progress: Double
         @Binding var errorText: String?
+        @Binding var engineReady: Bool
+        @Binding var hintState: HintState?
+        @Binding var fromColor: String
+        @Binding var toColor: String
+        @Binding var arrowColor: String
         var lastReloadTrigger = 0
         var lastMenuTrigger = 0
         private weak var mainWebView: WKWebView?
         private var progressObs: NSKeyValueObservation?
+        private var hintTimer: Timer?
         private let engine = StockfishEngine()
 
-        init(isLoading: Binding<Bool>, progress: Binding<Double>, errorText: Binding<String?>) {
+        init(
+            isLoading: Binding<Bool>,
+            progress: Binding<Double>,
+            errorText: Binding<String?>,
+            engineReady: Binding<Bool>,
+            hintState: Binding<HintState?>,
+            fromColor: Binding<String>,
+            toColor: Binding<String>,
+            arrowColor: Binding<String>
+        ) {
             _isLoading = isLoading
             _progress = progress
             _errorText = errorText
+            _engineReady = engineReady
+            _hintState = hintState
+            _fromColor = fromColor
+            _toColor = toColor
+            _arrowColor = arrowColor
             super.init()
+
+            engine.onReady = { [weak self] in
+                DispatchQueue.main.async {
+                    self?.engineReady = true
+                }
+            }
             engine.onLine = { [weak self] line in
                 DispatchQueue.main.async {
                     guard let wv = self?.mainWebView,
@@ -117,11 +157,71 @@ struct WebView: UIViewRepresentable {
             }
         }
 
+        deinit {
+            hintTimer?.invalidate()
+        }
+
         func bindWebView(_ webView: WKWebView) {
             self.mainWebView = webView
+            engine.attach(to: webView)
             self.progressObs = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
                 DispatchQueue.main.async {
                     self?.progress = wv.estimatedProgress
+                }
+            }
+            hintTimer?.invalidate()
+            hintTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                self?.pollHints()
+            }
+        }
+
+        private func pollHints() {
+            guard let wv = mainWebView else { return }
+            wv.evaluateJavaScript("window.__ca && window.__ca.getHintState ? window.__ca.getHintState() : null;") { [weak self] result, _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    guard let dict = result as? [String: Any],
+                          let mode = dict["mode"] as? String,
+                          let rawArrows = dict["arrows"] as? [[String: Any]],
+                          let viewDict = dict["view"] as? [String: Any],
+                          let vw = (viewDict["w"] as? NSNumber)?.doubleValue,
+                          let vh = (viewDict["h"] as? NSNumber)?.doubleValue else {
+                        self.hintState = nil
+                        return
+                    }
+                    let ox = (viewDict["ox"] as? NSNumber)?.doubleValue ?? 0
+                    let oy = (viewDict["oy"] as? NSNumber)?.doubleValue ?? 0
+                    let multi = (dict["multi"] as? Bool) ?? false
+
+                    let arrows: [HintArrow] = rawArrows.compactMap { item in
+                        guard let f = item["from"] as? [String: Any],
+                              let t = item["to"] as? [String: Any],
+                              let fx = (f["x"] as? NSNumber)?.doubleValue,
+                              let fy = (f["y"] as? NSNumber)?.doubleValue,
+                              let fw = (f["w"] as? NSNumber)?.doubleValue,
+                              let fh = (f["h"] as? NSNumber)?.doubleValue,
+                              let tx = (t["x"] as? NSNumber)?.doubleValue,
+                              let ty = (t["y"] as? NSNumber)?.doubleValue,
+                              let tw = (t["w"] as? NSNumber)?.doubleValue,
+                              let th = (t["h"] as? NSNumber)?.doubleValue else { return nil }
+                        let label = (item["label"] as? String) ?? ""
+                        let main = (item["main"] as? Bool) ?? false
+                        return HintArrow(
+                            from: HintRect(x: fx, y: fy, w: fw, h: fh),
+                            to: HintRect(x: tx, y: ty, w: tw, h: th),
+                            label: label,
+                            main: main
+                        )
+                    }
+                    self.hintState = HintState(
+                        mode: mode,
+                        multi: multi,
+                        arrows: arrows,
+                        viewW: vw,
+                        viewH: vh,
+                        ox: ox,
+                        oy: oy
+                    )
                 }
             }
         }
@@ -147,6 +247,9 @@ struct WebView: UIViewRepresentable {
                         } else {
                             dict[item.name] = val
                         }
+                        if item.name == "fromColor" { DispatchQueue.main.async { self.fromColor = val } }
+                        if item.name == "toColor" { DispatchQueue.main.async { self.toColor = val } }
+                        if item.name == "arrowColor" { DispatchQueue.main.async { self.arrowColor = val } }
                     }
                     if let data = try? JSONSerialization.data(withJSONObject: dict),
                        let json = String(data: data, encoding: .utf8) {

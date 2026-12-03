@@ -7,18 +7,27 @@ struct ContentView: View {
     @State private var isLoading = true
     @State private var progress: Double = 0
     @State private var errorText: String?
+    @State private var engineReady = false
+    @State private var hintState: HintState?
+    @State private var fromColor = "#14B8A6"
+    @State private var toColor = "#14B8A6"
+    @State private var arrowColor = "#14B8A6"
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Text("ChessAssistant")
                     .font(.headline)
+                Text(engineReady ? "SF: OK" : "SF: ...")
+                    .font(.caption2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(engineReady ? Color.green.opacity(0.25) : Color.orange.opacity(0.25))
+                    .foregroundColor(engineReady ? .green : .orange)
+                    .cornerRadius(4)
                 if isLoading {
                     ProgressView()
                         .scaleEffect(0.8)
-                    Text("\(Int(progress * 100))%")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
                 }
                 Spacer()
                 Button(action: { menuTrigger += 1 }) {
@@ -47,14 +56,28 @@ struct ContentView: View {
                     .background(Color.red)
             }
 
-            WebView(
-                url: URL(string: "https://www.chess.com/")!,
-                isLoading: $isLoading,
-                progress: $progress,
-                errorText: $errorText,
-                reloadTrigger: reloadTrigger,
-                menuTrigger: menuTrigger
-            )
+            ZStack {
+                WebView(
+                    url: URL(string: "https://www.chess.com/")!,
+                    isLoading: $isLoading,
+                    progress: $progress,
+                    errorText: $errorText,
+                    engineReady: $engineReady,
+                    hintState: $hintState,
+                    fromColor: $fromColor,
+                    toColor: $toColor,
+                    arrowColor: $arrowColor,
+                    reloadTrigger: reloadTrigger,
+                    menuTrigger: menuTrigger
+                )
+
+                HintOverlayView(
+                    hintState: hintState,
+                    fromColorHex: fromColor,
+                    toColorHex: toColor,
+                    arrowColorHex: arrowColor
+                )
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea(edges: .bottom)
         }
