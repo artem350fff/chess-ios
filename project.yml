@@ -1,0 +1,29 @@
+name: ChessAssistant
+options:
+  bundleIdPrefix: com.chessassistant
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  ChessAssistant:
+    type: application
+    platform: iOS
+    sources:
+      - path: ChessAssistant
+        excludes:
+          - "Assets/*.js"
+          - "Assets/*.webp"
+          - "Assets/*.jpg"
+    resources:
+      - path: ChessAssistant/Assets/stockfish.js
+      - path: ChessAssistant/Assets/cheat.js
+      - path: ChessAssistant/Assets/gui.js
+      - path: ChessAssistant/Assets/board.webp
+      - path: ChessAssistant/Assets/profile.jpg
+    settings:
+      base:
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        PRODUCT_BUNDLE_IDENTIFIER: com.chessassistant.app
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
