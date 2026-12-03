@@ -153,7 +153,9 @@ struct WebView: UIViewRepresentable {
         var lastReloadTrigger = 0
         var lastMenuTrigger = 0
         var lastBackTrigger = 0
+        private let savedCfgKey = "ca_saved_cfg"
         private var lastConfigJSON: String?
+        private var hasRestoredCurrentPage = false
         private weak var mainWebView: WKWebView?
         private var progressObs: NSKeyValueObservation?
         private var hintTimer: Timer?
@@ -186,6 +188,15 @@ struct WebView: UIViewRepresentable {
             _autoActive = autoActive
             _debugStatus = debugStatus
             super.init()
+            self.lastConfigJSON = UserDefaults.standard.string(forKey: savedCfgKey)
+            if let saved = self.lastConfigJSON,
+               let data = saved.data(using: .utf8),
+               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if let fc = dict["fromColor"] as? String { _fromColor.wrappedValue = fc }
+                if let tc = dict["toColor"] as? String { _toColor.wrappedValue = tc }
+                if let ac = dict["arrowColor"] as? String { _arrowColor.wrappedValue = ac }
+                _autoActive.wrappedValue = (dict["auto"] as? Bool) ?? false
+            }
 
             engine.onReady = { [weak self] in
                 DispatchQueue.main.async {
@@ -268,10 +279,21 @@ struct WebView: UIViewRepresentable {
                     }
 
                     if let guiCfg = root["guiCfg"] as? [String: Any] {
-                        if let fc = guiCfg["fromColor"] as? String { self.fromColor = fc }
-                        if let tc = guiCfg["toColor"] as? String { self.toColor = tc }
-                        if let ac = guiCfg["arrowColor"] as? String { self.arrowColor = ac }
-                        self.autoActive = (guiCfg["auto"] as? Bool) ?? false
+                        if !self.hasRestoredCurrentPage, let saved = self.lastConfigJSON {
+                            self.hasRestoredCurrentPage = true
+                            self.applySavedConfig(saved, to: wv)
+                        } else {
+                            if let fc = guiCfg["fromColor"] as? String { self.fromColor = fc }
+                            if let tc = guiCfg["toColor"] as? String { self.toColor = tc }
+                            if let ac = guiCfg["arrowColor"] as? String { self.arrowColor = ac }
+                            self.autoActive = (guiCfg["auto"] as? Bool) ?? false
+                            if let cfgData = try? JSONSerialization.data(withJSONObject: guiCfg, options: [.sortedKeys]),
+                               let cfgJson = String(data: cfgData, encoding: .utf8),
+                               cfgJson != self.lastConfigJSON {
+                                self.lastConfigJSON = cfgJson
+                                UserDefaults.standard.set(cfgJson, forKey: self.savedCfgKey)
+                            }
+                        }
                     }
 
                     guard let dict = root["hint"] as? [String: Any],
@@ -358,10 +380,25 @@ struct WebView: UIViewRepresentable {
             decisionHandler(.allow)
         }
 
+        private func applySavedConfig(_ json: String, to webView: WKWebView) {
+            let restoreJS = """
+            (function(){
+                if (window.__caRestored) return;
+                window.__caRestored = true;
+                var c = \(json);
+                window.__caLastGuiCfg = JSON.stringify(c);
+                if (window.__caGui && window.__caGui.apply) window.__caGui.apply(c);
+                if (window.__ca && window.__ca.setConfig) window.__ca.setConfig(c);
+            })();
+            """
+            webView.evaluateJavaScript(restoreJS, completionHandler: nil)
+        }
+
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             DispatchQueue.main.async {
                 self.isLoading = true
                 self.errorText = nil
+                self.hasRestoredCurrentPage = false
             }
         }
 
@@ -370,7 +407,8 @@ struct WebView: UIViewRepresentable {
                 self.isLoading = false
             }
             if let json = lastConfigJSON {
-                webView.evaluateJavaScript("window.__ca && window.__ca.setConfig(\(json));", completionHandler: nil)
+                hasRestoredCurrentPage = true
+                applySavedConfig(json, to: webView)
             }
         }
 
