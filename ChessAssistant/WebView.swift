@@ -12,6 +12,7 @@ struct WebView: UIViewRepresentable {
     @Binding var fromColor: String
     @Binding var toColor: String
     @Binding var arrowColor: String
+    @Binding var evalRatio: Double
     let reloadTrigger: Int
     let menuTrigger: Int
     let backTrigger: Int
@@ -25,7 +26,8 @@ struct WebView: UIViewRepresentable {
             hintState: $hintState,
             fromColor: $fromColor,
             toColor: $toColor,
-            arrowColor: $arrowColor
+            arrowColor: $arrowColor,
+            evalRatio: $evalRatio
         )
     }
 
@@ -120,6 +122,7 @@ struct WebView: UIViewRepresentable {
         @Binding var fromColor: String
         @Binding var toColor: String
         @Binding var arrowColor: String
+        @Binding var evalRatio: Double
         var lastReloadTrigger = 0
         var lastMenuTrigger = 0
         var lastBackTrigger = 0
@@ -137,7 +140,8 @@ struct WebView: UIViewRepresentable {
             hintState: Binding<HintState?>,
             fromColor: Binding<String>,
             toColor: Binding<String>,
-            arrowColor: Binding<String>
+            arrowColor: Binding<String>,
+            evalRatio: Binding<Double>
         ) {
             _isLoading = isLoading
             _progress = progress
@@ -147,6 +151,7 @@ struct WebView: UIViewRepresentable {
             _fromColor = fromColor
             _toColor = toColor
             _arrowColor = arrowColor
+            _evalRatio = evalRatio
             super.init()
 
             engine.onReady = { [weak self] in
@@ -156,11 +161,25 @@ struct WebView: UIViewRepresentable {
             }
             engine.onLine = { [weak self] line in
                 DispatchQueue.main.async {
+                    self?.parseEval(line)
                     guard let wv = self?.mainWebView,
                           let data = try? JSONSerialization.data(withJSONObject: [line]),
                           let jsonArr = String(data: data, encoding: .utf8) else { return }
                     wv.evaluateJavaScript("window.__ca && window.__ca.onEngineLine(\(jsonArr)[0]);", completionHandler: nil)
                 }
+            }
+        }
+
+        private func parseEval(_ line: String) {
+            guard line.hasPrefix("info "), line.contains(" score ") else { return }
+            let parts = line.split(separator: " ")
+            guard let idx = parts.firstIndex(of: "score"), idx + 2 < parts.count else { return }
+            let kind = parts[idx + 1]
+            guard let val = Double(parts[idx + 2]) else { return }
+            if kind == "cp" {
+                evalRatio = 1.0 / (1.0 + exp(-val / 400.0))
+            } else if kind == "mate" {
+                evalRatio = val > 0 ? 0.98 : 0.02
             }
         }
 
