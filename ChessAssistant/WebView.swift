@@ -351,5 +351,11 @@ struct WebView: UIViewRepresentable {
                 self.errorText = error.localizedDescription
             }
         }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            DispatchQueue.main.async {
+                webView.reload()
+            }
+        }
     }
 }

@@ -65,4 +65,11 @@ final class StockfishEngine: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         }
         onLine?(line)
     }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        isReady = false
+        if let url = Bundle.main.url(forResource: "stockfish_host", withExtension: "html") {
+            webView.loadFileURL(url, allowingReadAccessTo: Bundle.main.bundleURL)
+        }
+    }
 }
