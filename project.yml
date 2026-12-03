@@ -13,6 +13,8 @@ targets:
           - "Assets/**"
       - path: ChessAssistant/Assets/stockfish.js
         buildPhase: resources
+      - path: ChessAssistant/Assets/stockfish_host.html
+        buildPhase: resources
       - path: ChessAssistant/Assets/cheat.js
         buildPhase: resources
       - path: ChessAssistant/Assets/gui.js

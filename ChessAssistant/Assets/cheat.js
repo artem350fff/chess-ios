@@ -47,6 +47,10 @@
         moveKind: '',
         autoDue: 0,
         autoSetAt: 0,
+        autoCheckAt: 0,
+        autoTries: 0,
+        analyzedFen: '',
+        book: null,
         hiddenAt: 0,
         autoMv: '',
         blunderMoves: [],
@@ -70,6 +74,8 @@
             focusPause: true,
             weakMoves: false,
             proctorGuard: true,
+            autoMode: 0,
+            opening: '',
             style: 'arrows',
             fromColor: '#14B8A6',
             toColor: '#14B8A6',
@@ -128,6 +134,8 @@
         CF.autoMv = '';
         CF.autoDue = 0;
         CF.autoSetAt = 0;
+        CF.autoCheckAt = 0;
+        CF.autoTries = 0;
         CF.autoBusy = false;
     }
 
@@ -149,6 +157,7 @@
     CF.setConfig = function (c) {
         if (!c) return CF.config;
         var accChanged = false, multiChanged = false, ratingChanged = false;
+        var modeChanged = false, bookChanged = false;
         if (typeof c.accuracyOn === 'boolean' && c.accuracyOn !== CF.config.accuracyOn) {
             CF.config.accuracyOn = c.accuracyOn;
             accChanged = true;
@@ -168,6 +177,20 @@
         if (typeof c.auto === 'boolean' && c.auto !== CF.config.auto) {
             CF.config.auto = c.auto;
             cancelAuto();
+            if (c.auto) armAuto();
+        }
+        if (typeof c.autoMode === 'number') {
+            var mode = Math.max(0, Math.min(2, Math.round(c.autoMode)));
+            if (mode === 1) mode = 2; // Блиц убран: старые настройки уходят в пулю.
+            if (mode !== CF.config.autoMode) {
+                CF.config.autoMode = mode;
+                modeChanged = true;
+            }
+        }
+        if (typeof c.opening === 'string' && c.opening !== CF.config.opening) {
+            CF.config.opening = c.opening;
+            CF.book = buildBook(c.opening);
+            bookChanged = true;
         }
         if (typeof c.timing === 'boolean') CF.config.timing = c.timing;
         if (typeof c.focusPause === 'boolean') CF.config.focusPause = c.focusPause;
@@ -183,6 +206,35 @@
         if (typeof c.fromColor === 'string') CF.config.fromColor = c.fromColor;
         if (typeof c.toColor === 'string') CF.config.toColor = c.toColor;
         if (typeof c.arrowColor === 'string') CF.config.arrowColor = c.arrowColor;
+
+        if (bookChanged && CF.board && CF.side === CF.myColor) {
+            // A newly saved line may already cover the position on screen.
+            var bfen = currentFen();
+            var bmv = bookMove(bfen);
+            if (bmv) {
+                var blist = CF.candidates.filter(function (x) { return !!x; });
+                blist.sort(function (x, y) { return y.cp - x.cp; });
+                CF.chosen = { mv: bmv, cp: blist.length ? blist[0].cp : (CF.chosen ? CF.chosen.cp : 0), book: true };
+                CF.hint = bmv;
+                var bpc = CF.board[sqIndex(bmv.slice(0, 2))];
+                CF.hintPiece = bpc ? bpc.p : null;
+                if (blist.length) CF.display = buildDisplay(CF.chosen, blist);
+                drawHint();
+                if (CF.config.auto) {
+                    CF.autoFen = bfen;
+                    CF.autoMv = bmv;
+                    CF.autoDue = Date.now() + (CF.config.autoMode === 2 ? 400 + Math.random() * 300 : 650);
+                    scheduleAuto(bfen, bmv, Math.max(60, CF.autoDue - Date.now()));
+                }
+            } else if (CF.config.auto && CF.autoMv) {
+                armAuto();
+            }
+        }
+        if (modeChanged && CF.config.auto && CF.autoMv && CF.autoFen === currentFen()) {
+            var wait = Math.max(60, CF.autoDue - Date.now());
+            if (CF.config.autoMode === 2) wait = Math.min(wait, 320 + Math.random() * 330);
+            scheduleAuto(CF.autoFen, CF.autoMv, wait);
+        }
 
         // Re-pick from the already analysed candidates: changing strength or the
         // number of lines must not restart the search on every slider tick.
@@ -453,6 +505,119 @@
     CF.testLegal = function () { return legalMoves(); };
     CF.testFen = function () { return currentFen(); };
 
+    // ---------- opening book ----------
+    // A custom line is compiled once into a position -> UCI map. The bot plays
+    // it while the game follows the line; the first opponent deviation leaves
+    // the map and the engine takes over. Nothing is stored globally, so this
+    // works for both colors and any gambit Jack types in the panel.
+    function startBoardArr() {
+        var b = new Array(64), back = ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'], f;
+        for (f = 0; f < 8; f++) {
+            b[f] = { c: 'b', p: back[f] };
+            b[8 + f] = { c: 'b', p: 'p' };
+            b[48 + f] = { c: 'w', p: 'p' };
+            b[56 + f] = { c: 'w', p: back[f] };
+        }
+        return b;
+    }
+
+    // legalMoves() reads the live CF position. Swap it for the book position
+    // and restore it afterwards, so a saved line never disturbs the game.
+    function withPosition(b, side, castling, ep, fn) {
+        var sb = CF.board, ss = CF.side, sc = CF.castling, se = CF.ep;
+        CF.board = b; CF.side = side; CF.castling = castling; CF.ep = ep;
+        try { return fn(); }
+        finally { CF.board = sb; CF.side = ss; CF.castling = sc; CF.ep = se; }
+    }
+
+    function parseSan(tok) {
+        var t = String(tok || '').replace(/[!?]+$/g, '').replace(/[+#]$/, '');
+        // A plain coordinate token is already UCI: e2e4, e7e8q.
+        if (/^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(t)) return { uci: t.toLowerCase() };
+        t = t.replace(/^(0-0-0|o-o-o)$/i, 'O-O-O').replace(/^(0-0|o-o)$/i, 'O-O');
+        if (t === 'O-O-O') return { castle: 'q' };
+        if (t === 'O-O') return { castle: 'k' };
+        var promo = null;
+        var pm = t.match(/=([QRBN])$/i);
+        if (pm) { promo = pm.charAt(1).toLowerCase(); t = t.slice(0, -2); }
+        if (t.length < 2) return null;
+        var to = t.slice(-2);
+        if (!/^[a-h][1-8]$/.test(to)) return null;
+        var head = t.slice(0, -2).replace('x', '');
+        var piece = 'p';
+        if (/^[KQRBN]/.test(head)) { piece = head.charAt(0).toLowerCase(); head = head.slice(1); }
+        if (head && !/^[a-h1-8]{1,2}$/.test(head)) return null;
+        return { piece: piece, to: to, from: head, promo: promo };
+    }
+
+    function matchBookMove(parsed, list, b) {
+        if (parsed.uci) return list.indexOf(parsed.uci) >= 0 ? parsed.uci : null;
+        var found = [];
+        for (var i = 0; i < list.length; i++) {
+            var mv = list[i], from = mv.slice(0, 2), to = mv.slice(2, 4);
+            if (!parsed.castle && to !== parsed.to) continue;
+            if (parsed.promo && mv.charAt(4) !== parsed.promo) continue;
+            var pc = b[sqIndex(from)];
+            if (!pc) continue;
+            if (parsed.castle) {
+                if (pc.p !== 'k') continue;
+                if (Math.abs(colOf(sqIndex(from)) - colOf(sqIndex(to))) !== 2) continue;
+                if ((parsed.castle === 'k') !== (colOf(sqIndex(to)) === 6)) continue;
+            } else {
+                if (pc.p !== parsed.piece) continue;
+                if (parsed.from) {
+                    if (parsed.from.length === 2) {
+                        if (from !== parsed.from) continue;
+                    } else if (/[a-h]/.test(parsed.from)) {
+                        if (from.charAt(0) !== parsed.from) continue;
+                    } else if (from.charAt(1) !== parsed.from) continue;
+                }
+            }
+            found.push(mv);
+        }
+        return found.length ? found[0] : null;
+    }
+
+    function buildBook(src) {
+        var book = {}, st = { board: startBoardArr(), side: 'w', castling: 'KQkq', ep: '-' };
+        var toks = String(src || '').trim().split(/[\s,]+/), i;
+        for (i = 0; i < toks.length && i < 80; i++) {
+            var tok = toks[i].replace(/^\d+\.(\.\.)?/, '').replace(/^\.+/, '');
+            if (!tok || /^(\.\.\.|-|\*|1-0|0-1|1\/2-1\/2)$/.test(tok)) continue;
+            var parsed = parseSan(tok);
+            if (!parsed) break;
+            var found = withPosition(st.board, st.side, st.castling, st.ep, function () {
+                return matchBookMove(parsed, legalMoves(), st.board);
+            });
+            if (!found) break;
+            var fen = withPosition(st.board, st.side, st.castling, st.ep, currentFen);
+            book[fen] = found;
+            var from = sqIndex(found.slice(0, 2)), to = sqIndex(found.slice(2, 4));
+            var promo = found.charAt(4) || null;
+            var nb = withPosition(st.board, st.side, st.castling, st.ep, function () {
+                return movedCopy(st.board, from, to, promo);
+            });
+            withPosition(st.board, st.side, st.castling, st.ep, function () {
+                applyMove(found, st.board, nb);
+                st.castling = CF.castling;
+                st.ep = CF.ep;
+            });
+            st.board = nb;
+            st.side = otherSide(st.side);
+        }
+        return book;
+    }
+
+    function bookMove(fen) {
+        if (!CF.book || !fen) return null;
+        var mv = CF.book[fen];
+        if (!mv) return null;
+        var legal = legalMoves();
+        return legal.indexOf(mv) >= 0 ? mv : null;
+    }
+
+    CF.testBook = function (src) { return buildBook(src || CF.config.opening); };
+
     function randomLegal(exclude) {
         var all = legalMoves();
         if (!all.length) return null;
@@ -636,7 +801,7 @@
         if (CF.reanalyze) {
             CF.reanalyze = false;
             CF.pendingFen = '';
-            maybeAnalyze();
+            maybeAnalyze(true);
             return;
         }
         if (Date.now() - CF.analyzeAt < 120) return;
@@ -658,9 +823,14 @@
 
         var feat = moveFeatures(list[0] ? list[0].mv : mv, list);
         var chosen = chooseMove(list, feat);
+        // Custom opening first: while the game follows the saved line, that
+        // move wins over the engine pick. Timing still uses the position.
+        var bm = bookMove(currentFen());
+        if (bm) chosen = { mv: bm, cp: chosen.cp, book: true };
         feat = moveFeatures(chosen.mv, list);
+        if (bm) { feat.kind = 'дебют'; feat.complexity = Math.min(feat.complexity, 0.3); }
         planTiming(feat);
-        var planned = plannedWeakMove(list, feat);
+        var planned = bm ? null : plannedWeakMove(list, feat);
         if (planned) chosen = planned;
         var pc = CF.board && CF.board[sqIndex(chosen.mv.slice(0, 2))];
         if (pc && pc.c !== CF.myColor) {
@@ -742,12 +912,23 @@
     function planTiming(features) {
         CF.complexity = features.complexity;
         CF.moveKind = features.kind;
+        var mode = CF.config.autoMode | 0;
         if (!CF.config.timing) {
             CF.bestDelayMs = Math.round(850 + Math.random() * 550);
+            if (mode === 2) CF.bestDelayMs = Math.round(320 + Math.random() * 330);
             CF.moveKind = 'без тайминга';
             return;
         }
         var c = features.complexity;
+        if (mode === 2) {
+            // Пуля: ordinary moves leave as soon as the engine answers; only a
+            // genuinely complex position gets one short human pause.
+            var hard = c >= 0.78 || CF.lastMate;
+            CF.bestDelayMs = Math.round(hard ? 1000 + Math.random() * 200
+                                            : 320 + Math.random() * 330);
+            if (hard) CF.moveKind = 'сложная позиция';
+            return;
+        }
         var base = humanDelay(c);
         if (CF.lastMate) base += 1100;
         var j = (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
@@ -771,6 +952,13 @@
     }
 
     function analyzeBudget() {
+        var mode = CF.config.autoMode | 0;
+        if (mode === 2) {
+            // Bullet: a short search, just enough to pick a sound move.
+            var pc = preComplexity();
+            return pc >= 0.78 ? 520 + Math.round(Math.random() * 230)
+                              : 200 + Math.round(Math.random() * 150);
+        }
         if (!CF.config.timing) return CF.config.auto ? 1300 : 900;
         var c = preComplexity();
         var b = clamp(420 + c * c * 4200, 420, 4600);
@@ -807,14 +995,16 @@
         return String(FILES.indexOf(name.charAt(0)) + 1) + name.charAt(1);
     }
 
-    function firePtr(win, target, type, x, y, buttons, id) {
+    function firePtr(win, target, type, x, y, buttons, id, pressure, contact) {
+        var press = buttons ? (pressure == null ? 0.5 : pressure) : 0;
+        var size = contact || 1;
         var init = {
             bubbles: true, cancelable: true, composed: true,
             clientX: x, clientY: y, screenX: x, screenY: y,
             button: 0, buttons: buttons, which: buttons ? 1 : 0,
             pointerId: id, pointerType: 'touch', isPrimary: true,
-            pressure: buttons ? 0.5 : 0, width: 1, height: 1,
-            detail: 1, view: win
+            pressure: press, width: size, height: size,
+            detail: (type === 'pointerdown' || type === 'click') ? 1 : 0, view: win
         };
         var ev;
         try { ev = new (win.PointerEvent || win.MouseEvent)(type, init); }
@@ -870,14 +1060,19 @@
         var win = doc.defaultView || window;
         var g = boardGeom(board);
         var a = squareRect(mv.slice(0, 2), g), b = squareRect(mv.slice(2, 4), g);
-        var id = 2 + ((Math.random() * 4) | 0);
-        // Grab not exactly in the center, like a real finger on a piece.
-        var sx = a.x + a.s * (0.38 + Math.random() * 0.24);
-        var sy = a.y + a.s * (0.38 + Math.random() * 0.24);
-        var tx = b.x + b.s * (0.40 + Math.random() * 0.20);
-        var ty = b.y + b.s * (0.40 + Math.random() * 0.20);
+        var id = 2 + ((Math.random() * 8) | 0);
+        // Real touch contacts are finger-sized and press harder than a mouse.
+        var press = 0.34 + Math.random() * 0.42;
+        var contact = 8 + Math.random() * 10;
+        // Grab not exactly in the center; the landing spot is not the exact
+        // center either. The old 0.38-0.62 box repeated the same two spots.
+        var sx = a.x + a.s * (0.30 + Math.random() * 0.40);
+        var sy = a.y + a.s * (0.30 + Math.random() * 0.40);
+        var tx = b.x + b.s * (0.33 + Math.random() * 0.34);
+        var ty = b.y + b.s * (0.33 + Math.random() * 0.34);
         var dx = tx - sx, dy = ty - sy;
         var dist = Math.max(1, Math.hypot(dx, dy));
+        var bullet = CF.config.autoMode === 2;
         var nx = -dy / dist, ny = dx / dist;
         // Arc: one smooth bow, sometimes an S-curve. Both control points use
         // the same normal, so the path never zigzags.
@@ -888,10 +1083,15 @@
         var c1y = sy + dy * (0.24 + Math.random() * 0.10) + ny * bow;
         var c2x = sx + dx * (0.66 + Math.random() * 0.10) + nx * bow * (sCurve ? -0.75 : 0.55);
         var c2y = sy + dy * (0.66 + Math.random() * 0.10) + ny * bow * (sCurve ? -0.75 : 0.55);
-        var steps = Math.round(clamp(10 + dist / a.s * 7 + Math.random() * 9, 11, 38));
-        var dur = clamp(240 + dist / a.s * 105 + Math.random() * 260, 260, 980);
-        var pauseAt = Math.random() < 0.22 ? Math.round(steps * (0.25 + Math.random() * 0.4)) : -1;
-        var pauseMs = 45 + Math.random() * 90;
+        var steps = bullet
+            ? Math.round(clamp(6 + dist / a.s * 4 + Math.random() * 4, 6, 13))
+            : Math.round(clamp(10 + dist / a.s * 7 + Math.random() * 9, 11, 38));
+        var dur = bullet
+            ? clamp(70 + dist / a.s * 45 + Math.random() * 60, 75, 190)
+            : clamp(240 + dist / a.s * 105 + Math.random() * 260, 260, 980);
+        var pauseAt = Math.random() < (bullet ? 0.08 : 0.22)
+            ? Math.round(steps * (0.25 + Math.random() * 0.4)) : -1;
+        var pauseMs = bullet ? 15 + Math.random() * 25 : 45 + Math.random() * 90;
         var profile = Math.floor(Math.random() * 4);
         function ease(t) {
             if (profile === 0) return t * t * (3 - 2 * t);              // smooth
@@ -907,27 +1107,31 @@
             };
         }
         var i = 0;
-        firePtr(win, piece, 'pointerdown', sx, sy, 1, id);
+        firePtr(win, piece, 'pointerdown', sx, sy, 1, id, press, contact);
         function step() {
             i++;
             var t = i / steps;
             var e = ease(t);
             var p = point(e);
             var hit = doc.elementFromPoint(p.x, p.y) || board;
-            firePtr(win, hit, 'pointermove', p.x, p.y, 1, id);
+            firePtr(win, hit, 'pointermove', p.x, p.y, 1, id, press, contact);
             if (i < steps) {
-                var wait = dur / steps * (0.82 + Math.random() * 0.36);
+                // Speed is not a metronome: mostly even, with occasional
+                // hesitation and the odd fast frame, like a real hand.
+                var wait = dur / steps * (0.72 + Math.random() * 0.56);
+                if (Math.random() < 0.06) wait *= 1.7;
+                else if (Math.random() < 0.05) wait *= 0.55;
                 if (i === pauseAt) wait += pauseMs;
                 win.setTimeout(step, wait);
             } else {
                 // Short settle on the target, occasional tiny overshoot.
-                var over = Math.random() < 0.18;
+                var over = Math.random() < (bullet ? 0.05 : 0.18);
                 var ox = (tx - sx) / dist * a.s * (0.03 + Math.random() * 0.05);
                 var oy = (ty - sy) / dist * a.s * (0.03 + Math.random() * 0.05);
-                var drop = 50 + Math.random() * 140;
+                var drop = bullet ? 12 + Math.random() * 25 : 50 + Math.random() * 140;
                 if (over) {
                     var oel = doc.elementFromPoint(tx + ox, ty + oy) || board;
-                    firePtr(win, oel, 'pointermove', tx + ox, ty + oy, 1, id);
+                    firePtr(win, oel, 'pointermove', tx + ox, ty + oy, 1, id, press, contact);
                     var back = 3 + ((Math.random() * 3) | 0), bi = 0;
                     var side = Math.random() < 0.5 ? 1 : -1;
                     function backStep() {
@@ -937,22 +1141,26 @@
                         var bx = tx + ox * (1 - bt) + nx * arc;
                         var by = ty + oy * (1 - bt) + ny * arc;
                         var bel = doc.elementFromPoint(bx, by) || board;
-                        firePtr(win, bel, 'pointermove', bx, by, 1, id);
-                        if (bi < back) win.setTimeout(backStep, 16 + Math.random() * 20);
-                        else win.setTimeout(dropIt, 45 + Math.random() * 90);
+                        firePtr(win, bel, 'pointermove', bx, by, 1, id, press, contact);
+                        if (bi < back) win.setTimeout(backStep, bullet ? 8 + Math.random() * 8 : 16 + Math.random() * 20);
+                        else win.setTimeout(dropIt, bullet ? 15 + Math.random() * 20 : 45 + Math.random() * 90);
                     }
-                    win.setTimeout(backStep, 45 + Math.random() * 60);
+                    win.setTimeout(backStep, bullet ? 12 + Math.random() * 16 : 45 + Math.random() * 60);
                 } else {
                     win.setTimeout(dropIt, drop);
                 }
             }
         }
         function dropIt() {
-            var el = doc.elementFromPoint(tx, ty) || board;
-            firePtr(win, el, 'pointerup', tx, ty, 0, id);
+            // The finger lets go a little off the exact landing point, still
+            // inside the target square. Never the same pixel twice.
+            var ux = clamp(tx + (Math.random() - 0.5) * b.s * 0.16, b.x + 2, b.x + b.s - 2);
+            var uy = clamp(ty + (Math.random() - 0.5) * b.s * 0.16, b.y + 2, b.y + b.s - 2);
+            var el = doc.elementFromPoint(ux, uy) || board;
+            firePtr(win, el, 'pointerup', ux, uy, 0, id, 0, contact);
             if (mv.length > 4) win.setTimeout(function () { selectPromotion(board, mv); }, 140 + Math.random() * 120);
         }
-        win.setTimeout(step, 26 + Math.random() * 70);
+        win.setTimeout(step, bullet ? 12 + Math.random() * 18 : 26 + Math.random() * 70);
         return true;
     }
 
@@ -966,12 +1174,114 @@
         CF.autoTimer = setTimeout(runAuto, Math.max(60, delay));
     }
 
+    // Enabling auto after the analysis already finished must not wait for the
+    // next opponent move: use the move that is already chosen for this fen.
+    function armAuto() {
+        if (!CF.config.auto || !CF.board || CF.side !== CF.myColor) return;
+        var fen = currentFen();
+        if (CF.autoMv && CF.autoFen === fen) {
+            scheduleAuto(fen, CF.autoMv, Math.max(60, CF.autoDue - Date.now()));
+            return;
+        }
+        if (CF.chosen) {
+            scheduleAuto(fen, CF.chosen.mv, Math.max(60, CF.autoDue - Date.now()));
+            return;
+        }
+        maybeAnalyze();
+    }
+
     function runAuto() {
         CF.autoTimer = 0;
         if (!CF.config.auto || !CF.autoMv || !CF.autoFen) return;
         if ((document.visibilityState || 'visible') === 'hidden') return;
-        if (currentFen() !== CF.autoFen || CF.side !== CF.myColor) return;
-        dragMove(CF.autoMv);
+        if (currentFen() !== CF.autoFen) {
+            // The game moved on (our drag landed, or the opponent moved):
+            // old plan is stale, let scan() analyze the new position.
+            cancelAuto();
+            maybeAnalyze();
+            return;
+        }
+        if (CF.side !== CF.myColor || CF.autoBusy) return;
+
+        var bullet = CF.config.autoMode === 2;
+        // Reaction before the hand starts moving. Jittered independently of
+        // the engine result, so pointerdown does not land 0 ms after bestmove.
+        var pre = 15 + Math.random() * (bullet ? 70 : 160);
+        CF.autoBusy = true;
+        // A full human drag can run ~2 s with the settle and overshoot; bullet
+        // drags finish in ~0.2 s, so a dropped move is retried much sooner.
+        CF.autoCheckAt = Date.now() + pre + (bullet ? 1000 : 2900);
+        CF.autoTimer = setTimeout(function () {
+            CF.autoTimer = 0;
+            if (!CF.config.auto || !CF.autoMv) {
+                CF.autoBusy = false;
+                CF.autoCheckAt = 0;
+                return;
+            }
+            if (currentFen() !== CF.autoFen) {
+                CF.autoBusy = false;
+                CF.autoCheckAt = 0;
+                return;
+            }
+            if (!dragMove(CF.autoMv)) {
+                // Piece was between animation frames or covered by a promo layer.
+                // Drop the guard and retry shortly instead of losing the move.
+                CF.autoBusy = false;
+                CF.autoCheckAt = 0;
+                CF.autoTries = (CF.autoTries || 0) + 1;
+                if (CF.autoTries <= 8) {
+                    CF.autoTimer = setTimeout(runAuto, 180 + CF.autoTries * 90);
+                } else {
+                    CF.autoTries = 0;
+                    status('Авто: ход не принят');
+                }
+            }
+        }, pre);
+    }
+
+    // Runs from scan() while the page is visible. Covers the silent failures:
+    // engine attached after the first scan, auto enabled late, a dropped timer,
+    // a drag that never landed, and a stuck engine search.
+    function autoWatchdog() {
+        if (!CF.config.auto || !CF.board || CF.side !== CF.myColor) return;
+        if ((document.visibilityState || 'visible') === 'hidden') return;
+        var now = Date.now();
+        var fen = currentFen();
+
+        if (CF.busy && CF.analyzeAt && now - CF.analyzeAt > (CF.lastThinkMs || 4000) + 3500) {
+            // Engine never answered. Reset the flag and search this position again.
+            CF.busy = false;
+            CF.reanalyze = false;
+            CF.pendingFen = '';
+            CF.analyzedFen = '';
+            maybeAnalyze();
+            return;
+        }
+
+        if (CF.autoBusy) {
+            if (CF.autoCheckAt && now >= CF.autoCheckAt) {
+                CF.autoBusy = false;
+                CF.autoCheckAt = 0;
+                if (CF.autoFen === fen && CF.autoMv) {
+                    CF.autoTries = (CF.autoTries || 0) + 1;
+                    if (CF.autoTries <= 8) {
+                        CF.autoTimer = setTimeout(runAuto, 160 + CF.autoTries * 80);
+                    } else {
+                        CF.autoTries = 0;
+                        status('Авто: ход не принят');
+                    }
+                }
+            }
+            return;
+        }
+
+        if (!CF.busy && CF.analyzedFen !== fen && (!CF.autoMv || CF.autoFen !== fen)) {
+            maybeAnalyze();
+            return;
+        }
+        if (CF.autoMv && CF.autoFen === fen && !CF.autoTimer && now >= CF.autoDue - 60) {
+            CF.autoTimer = setTimeout(runAuto, 60);
+        }
     }
 
     document.addEventListener('visibilitychange', function () {
@@ -1028,15 +1338,22 @@
         CF.busy = true;
         CF.candidates = [];
         CF.pendingFen = fen;
+        CF.analyzedFen = fen;
         CF.analyzeAt = Date.now();
         CF.lastThinkMs = thinkBudget();
         // Preliminary countdown from the moment the position appeared. The
         // engine result refines the same deadline, it does not add a new delay.
         CF.autoFen = fen;
         CF.autoSetAt = CF.analyzeAt;
+        CF.autoMv = '';
         var preC = preComplexity();
         var preDelay = humanDelay(preC);
         if (CF.config.auto && preC >= 0.55) preDelay *= 1.6 + Math.random() * 0.4;
+        if (CF.config.autoMode === 2) {
+            preDelay = (preC >= 0.78 || CF.lastMate)
+                ? 1000 + Math.random() * 200
+                : 320 + Math.random() * 330;
+        }
         CF.autoDue = CF.analyzeAt + preDelay;
         cmd('stop');
         cmd('position fen ' + fen);
@@ -1044,7 +1361,7 @@
         status('Думаю...');
     }
 
-    function maybeAnalyze() {
+    function maybeAnalyze(force) {
         if (!CF.enabled || !CF.board || CF.proctor) return;
         if (CF.side !== CF.myColor) return;
         var fen = currentFen();
@@ -1052,7 +1369,10 @@
         // The host injects the engine up front and attaches it via attachEngine().
         // If it is not there yet, simply wait — no bridge call, no global flag.
         if (!engineReady()) return;
-        if (fen === CF.pendingFen && CF.busy) return;
+        if (!force) {
+            if (fen === CF.pendingFen && CF.busy && !CF.reanalyze) return;
+            if (fen === CF.analyzedFen && !CF.reanalyze) return;
+        }
         analyze(fen);
     }
 
@@ -1678,6 +1998,7 @@
             CF.display = [];
             CF.chosen = null;
             CF.pendingFen = '';
+            CF.analyzedFen = '';
             CF.busy = false;
             CF.reanalyze = false;
             CF.moveCount = 0;
@@ -1745,6 +2066,10 @@
                         + '|' + g.black;
                 if (key !== CF.markerRect) drawHint();
             }
+            // Keep auto alive even when the board itself did not move: engine
+            // may have attached late, the timer may have been dropped, or a
+            // drag may have failed without changing the position.
+            autoWatchdog();
             return;
         }
 
@@ -1764,6 +2089,7 @@
         CF.board = nb;
         CF.busy = false;
         CF.pendingFen = '';
+        CF.analyzedFen = '';
         CF.candidates = [];
         CF.display = [];
         CF.chosen = null;
@@ -1785,6 +2111,12 @@
 
     // Deliberately no document-wide MutationObserver: chess.com mutates styles and
     // classes constantly. A plain poll keeps the renderer responsive on weak phones.
-    setInterval(scan, 400);
-    setTimeout(scan, 400);
+    // Bullet polls faster: the 400 ms tick alone used to eat a third of the move.
+    var scanTimer = 0;
+    function scanLoop() {
+        scan();
+        var fast = CF.config.auto && CF.config.autoMode === 2;
+        scanTimer = setTimeout(scanLoop, fast ? 140 : 400);
+    }
+    scanLoop();
 })();

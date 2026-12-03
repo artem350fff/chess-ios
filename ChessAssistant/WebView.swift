@@ -4,19 +4,23 @@ import WebKit
 
 struct WebView: UIViewRepresentable {
     let url: URL
-    let reloadTrigger: Bool
+    @Binding var isLoading: Bool
+    @Binding var errorText: String?
+    let reloadTrigger: Int
 
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(isLoading: $isLoading, errorText: $errorText)
     }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
 
         let contentController = config.userContentController
-        let scripts = ["stockfish", "cheat", "gui"]
-        for name in scripts {
+        contentController.add(context.coordinator, name: "sfIn")
+
+        for name in ["cheat", "gui"] {
             if let path = Bundle.main.path(forResource: name, ofType: "js"),
                let source = try? String(contentsOfFile: path, encoding: .utf8) {
                 let userScript = WKUserScript(
@@ -28,9 +32,37 @@ struct WebView: UIViewRepresentable {
             }
         }
 
+        let bridgeJS = """
+        (function() {
+            function attach() {
+                if (window.__ca && typeof window.__ca.attachEngine === 'function') {
+                    window.__ca.attachEngine(function(cmd) {
+                        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.sfIn) {
+                            window.webkit.messageHandlers.sfIn.postMessage(String(cmd));
+                        }
+                    });
+                    return true;
+                }
+                return false;
+            }
+            if (!attach()) {
+                var t = setInterval(function() {
+                    if (attach()) clearInterval(t);
+                }, 200);
+            }
+        })();
+        """
+        contentController.addUserScript(WKUserScript(
+            source: bridgeJS,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        ))
+
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
         webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
+        context.coordinator.bindWebView(webView)
         webView.load(URLRequest(url: url))
         return webView
     }
@@ -42,7 +74,61 @@ struct WebView: UIViewRepresentable {
         }
     }
 
-    class Coordinator: NSObject, WKNavigationDelegate {
-        var lastReloadTrigger = false
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        @Binding var isLoading: Bool
+        @Binding var errorText: String?
+        var lastReloadTrigger = 0
+        private weak var mainWebView: WKWebView?
+        private let engine = StockfishEngine()
+
+        init(isLoading: Binding<Bool>, errorText: Binding<String?>) {
+            _isLoading = isLoading
+            _errorText = errorText
+            super.init()
+            engine.onLine = { [weak self] line in
+                DispatchQueue.main.async {
+                    guard let wv = self?.mainWebView,
+                          let data = try? JSONSerialization.data(withJSONObject: [line]),
+                          let jsonArr = String(data: data, encoding: .utf8) else { return }
+                    wv.evaluateJavaScript("window.__ca && window.__ca.onEngineLine(\(jsonArr)[0]);", completionHandler: nil)
+                }
+            }
+        }
+
+        func bindWebView(_ webView: WKWebView) {
+            self.mainWebView = webView
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "sfIn", let cmd = message.body as? String else { return }
+            engine.send(cmd)
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            DispatchQueue.main.async {
+                self.isLoading = true
+                self.errorText = nil
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            DispatchQueue.main.async {
+                self.isLoading = false
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            DispatchQueue.main.async {
+                self.isLoading = false
+                self.errorText = error.localizedDescription
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            DispatchQueue.main.async {
+                self.isLoading = false
+                self.errorText = error.localizedDescription
+            }
+        }
     }
 }

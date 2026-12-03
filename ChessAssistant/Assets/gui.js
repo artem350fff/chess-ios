@@ -23,6 +23,8 @@
     focusPause: true,
     weakMoves: false,
     proctorGuard: true,
+    autoMode: 0,
+    opening: '',
     style: 'squares',
     fromColor: '#14B8A6',
     toColor: '#14B8A6',
@@ -516,12 +518,99 @@
   });
 
   // ---------- auto ----------
-  var auto = makeRow('auto', 'Авто ход', false);
+  var auto = makeRow('auto', 'Авто ход', true);
+  bindDots('auto');
   auto.button.addEventListener('click', function () {
     cfg.auto = !cfg.auto;
     paintRow('auto', cfg.auto);
     queue();
     jelly(auto.button);
+  });
+
+  var autoInner = menuFor('auto');
+  var speedLine = el('div',
+    'display:flex;flex-direction:column;align-items:stretch;gap:6px;margin-bottom:8px;' +
+    'color:rgba(255,255,255,.72);font-size:11px;', autoInner);
+  speedLine.className = 'glass-menu-row is-speed';
+  el('span', 'font:500 11px/1.3 Inter,"Segoe UI",system-ui,sans-serif;', speedLine, 'Скорость');
+  var speedSeg = el('div', 'display:flex;gap:4px;flex-shrink:0;width:100%;', speedLine);
+  speedSeg.className = 'glass-menu-seg';
+  var modeEls = [];
+  [['0', 'Обычный'], ['2', 'Пуля']].forEach(function (p) {
+    var b = el('button',
+      'position:relative;overflow:hidden;isolation:isolate;flex:1;text-align:center;' +
+      'padding:5px 2px;border:0;border-radius:7px;background:rgba(255,255,255,.08);' +
+      'color:rgba(255,255,255,.68);font:500 9.5px/1 Inter,sans-serif;cursor:pointer;white-space:nowrap;' +
+      'transition:color 280ms ease;', speedSeg);
+    b.type = 'button';
+    b.className = 'glass-mode';
+    var f = el('span',
+      'position:absolute;left:0;top:0;right:0;bottom:0;z-index:0;border-radius:inherit;background:' + FILL_GRAD + ';' +
+      'transform:scaleX(0);transform-origin:left center;pointer-events:none;' +
+      'transition:transform 520ms ' + EASE + ';', b);
+    el('span', 'position:relative;z-index:1;', b, p[1]);
+    b.addEventListener('click', function (e) {
+      e.stopPropagation();
+      cfg.autoMode = parseInt(p[0], 10);
+      renderAutoMode();
+      queue();
+      jelly(b);
+    });
+    modeEls.push({ mode: parseInt(p[0], 10), root: b, fill: f });
+  });
+  function renderAutoMode() {
+    modeEls.forEach(function (s) {
+      var on = cfg.autoMode === s.mode;
+      s.fill.style.transform = 'scaleX(' + (on ? 1 : 0) + ')';
+      s.root.style.color = on ? '#fff' : 'rgba(255,255,255,.68)';
+    });
+  }
+
+  var openLine = el('div',
+    'display:flex;flex-direction:column;gap:5px;' +
+    'color:rgba(255,255,255,.72);font-size:11px;', autoInner);
+  openLine.className = 'glass-menu-open';
+  el('span', 'font:500 11px/1.3 Inter,"Segoe UI",system-ui,sans-serif;', openLine, 'Дебют (SAN)');
+  var openInput = el('input',
+    'width:100%;box-sizing:border-box;border:0;border-radius:7px;padding:5px 6px;' +
+    'background:rgba(255,255,255,.08);color:#f2f1ed;outline:none;' +
+    'font:500 9.5px/1.25 Inter,"Segoe UI",system-ui,sans-serif;', openLine);
+  openInput.type = 'text';
+  openInput.className = 'glass-open-input';
+  openInput.placeholder = 'e4 e5 Nf3 Nc6';
+  openInput.autocomplete = 'off';
+  openInput.autocapitalize = 'off';
+  openInput.spellcheck = false;
+  openInput.setAttribute('aria-label', 'Дебют или гамбит в SAN');
+  openInput.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+  var openBtns = el('div', 'display:flex;gap:4px;margin-top:1px;', openLine);
+  var openSave = el('button',
+    'flex:1;border:0;border-radius:6px;padding:4px 6px;background:rgba(255,255,255,.1);' +
+    'color:rgba(255,255,255,.82);font:500 9.5px/1 Inter,sans-serif;cursor:pointer;', openBtns, 'Сохранить');
+  openSave.type = 'button';
+  openSave.className = 'glass-open-save';
+  var openReset = el('button',
+    'flex:none;border:0;border-radius:6px;padding:4px 6px;background:rgba(255,255,255,.06);' +
+    'color:rgba(255,255,255,.58);font:500 9.5px/1 Inter,sans-serif;cursor:pointer;', openBtns, 'Сброс');
+  openReset.type = 'button';
+  openReset.className = 'glass-open-reset';
+  function saveOpening() {
+    var v = (openInput.value || '').replace(/\s+/g, ' ').trim();
+    cfg.opening = v;
+    openInput.value = v;
+    queue();
+    jelly(openSave);
+  }
+  openSave.addEventListener('click', function (e) { e.stopPropagation(); saveOpening(); });
+  openReset.addEventListener('click', function (e) {
+    e.stopPropagation();
+    cfg.opening = '';
+    openInput.value = '';
+    queue();
+    jelly(openReset);
+  });
+  openInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); saveOpening(); }
   });
 
   // ---------- color popup ----------
@@ -686,6 +775,8 @@
       '&focusPause=' + (cfg.focusPause ? 1 : 0) +
       '&weakMoves=' + (cfg.weakMoves ? 1 : 0) +
       '&proctorGuard=' + (cfg.proctorGuard ? 1 : 0) +
+      '&autoMode=' + cfg.autoMode +
+      '&opening=' + encodeURIComponent(cfg.opening || '') +
       '&style=' + cfg.style +
       '&fromColor=' + encodeURIComponent(cfg.fromColor) +
       '&toColor=' + encodeURIComponent(cfg.toColor) +
@@ -806,6 +897,11 @@
     if (typeof c.focusPause === 'boolean') cfg.focusPause = c.focusPause;
     if (typeof c.weakMoves === 'boolean') cfg.weakMoves = c.weakMoves;
     if (typeof c.proctorGuard === 'boolean') cfg.proctorGuard = c.proctorGuard;
+    if (typeof c.autoMode === 'number') {
+      cfg.autoMode = clamp(Math.round(c.autoMode), 0, 2);
+      if (cfg.autoMode === 1) cfg.autoMode = 2;
+    }
+    if (typeof c.opening === 'string') cfg.opening = c.opening;
     if (typeof c.arrows === 'boolean') cfg.arrows = c.arrows;
     if (c.style === 'arrows' || c.style === 'squares') {
       cfg.style = c.style;
@@ -819,6 +915,8 @@
     paintAccuracy();
     renderSeg();
     renderColors();
+    renderAutoMode();
+    openInput.value = cfg.opening || '';
   }
 
   closeBtn.addEventListener('click', function (e) {
@@ -836,6 +934,7 @@
           accuracy: cfg.accuracy, accuracyOn: cfg.accuracyOn, rating: cfg.rating,
           multi: cfg.multi, auto: cfg.auto, timing: cfg.timing, focusPause: cfg.focusPause,
           weakMoves: cfg.weakMoves, proctorGuard: cfg.proctorGuard,
+          autoMode: cfg.autoMode, opening: cfg.opening,
           style: cfg.style, fromColor: cfg.fromColor, toColor: cfg.toColor, arrowColor: cfg.arrowColor
         },
         openMenu: openMenu, openColor: openColor,
