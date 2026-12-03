@@ -5,11 +5,12 @@ import WebKit
 struct WebView: UIViewRepresentable {
     let url: URL
     @Binding var isLoading: Bool
+    @Binding var progress: Double
     @Binding var errorText: String?
     let reloadTrigger: Int
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(isLoading: $isLoading, errorText: $errorText)
+        Coordinator(isLoading: $isLoading, progress: $progress, errorText: $errorText)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -63,26 +64,33 @@ struct WebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         context.coordinator.bindWebView(webView)
-        webView.load(URLRequest(url: url))
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 20
+        webView.load(req)
         return webView
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
         if context.coordinator.lastReloadTrigger != reloadTrigger {
             context.coordinator.lastReloadTrigger = reloadTrigger
-            uiView.reload()
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 20
+            uiView.load(req)
         }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         @Binding var isLoading: Bool
+        @Binding var progress: Double
         @Binding var errorText: String?
         var lastReloadTrigger = 0
         private weak var mainWebView: WKWebView?
+        private var progressObs: NSKeyValueObservation?
         private let engine = StockfishEngine()
 
-        init(isLoading: Binding<Bool>, errorText: Binding<String?>) {
+        init(isLoading: Binding<Bool>, progress: Binding<Double>, errorText: Binding<String?>) {
             _isLoading = isLoading
+            _progress = progress
             _errorText = errorText
             super.init()
             engine.onLine = { [weak self] line in
@@ -97,6 +105,11 @@ struct WebView: UIViewRepresentable {
 
         func bindWebView(_ webView: WKWebView) {
             self.mainWebView = webView
+            self.progressObs = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
+                DispatchQueue.main.async {
+                    self?.progress = wv.estimatedProgress
+                }
+            }
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

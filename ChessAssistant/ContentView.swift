@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @State private var reloadTrigger = 0
     @State private var isLoading = true
+    @State private var progress: Double = 0
     @State private var errorText: String?
 
     var body: some View {
@@ -14,6 +15,9 @@ struct ContentView: View {
                 if isLoading {
                     ProgressView()
                         .scaleEffect(0.8)
+                    Text("\(Int(progress * 100))%")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
                 Spacer()
                 Button(action: { reloadTrigger += 1 }) {
@@ -23,6 +27,11 @@ struct ContentView: View {
             .padding(.horizontal)
             .padding(.vertical, 8)
             .background(Color(.systemBackground))
+
+            if isLoading {
+                ProgressView(value: progress)
+                    .progressViewStyle(.linear)
+            }
 
             if let errorText {
                 Text(errorText)
@@ -36,6 +45,7 @@ struct ContentView: View {
             WebView(
                 url: URL(string: "https://www.chess.com/")!,
                 isLoading: $isLoading,
+                progress: $progress,
                 errorText: $errorText,
                 reloadTrigger: reloadTrigger
             )
