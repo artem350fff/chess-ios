@@ -16,6 +16,7 @@ struct WebView: UIViewRepresentable {
     @Binding var evalText: String
     @Binding var autoActive: Bool
     @Binding var debugStatus: String
+    @Binding var showStealthDot: Bool
     let reloadTrigger: Int
     let menuTrigger: Int
     let backTrigger: Int
@@ -34,7 +35,8 @@ struct WebView: UIViewRepresentable {
             evalRatio: $evalRatio,
             evalText: $evalText,
             autoActive: $autoActive,
-            debugStatus: $debugStatus
+            debugStatus: $debugStatus,
+            showStealthDot: $showStealthDot
         )
     }
 
@@ -168,6 +170,7 @@ struct WebView: UIViewRepresentable {
         @Binding var evalText: String
         @Binding var autoActive: Bool
         @Binding var debugStatus: String
+        @Binding var showStealthDot: Bool
         var lastReloadTrigger = 0
         var lastMenuTrigger = 0
         var lastBackTrigger = 0
@@ -193,7 +196,8 @@ struct WebView: UIViewRepresentable {
             evalRatio: Binding<Double>,
             evalText: Binding<String>,
             autoActive: Binding<Bool>,
-            debugStatus: Binding<String>
+            debugStatus: Binding<String>,
+            showStealthDot: Binding<Bool>
         ) {
             _isLoading = isLoading
             _progress = progress
@@ -207,6 +211,7 @@ struct WebView: UIViewRepresentable {
             _evalText = evalText
             _autoActive = autoActive
             _debugStatus = debugStatus
+            _showStealthDot = showStealthDot
             super.init()
             self.lastConfigJSON = UserDefaults.standard.string(forKey: savedCfgKey)
             if let saved = self.lastConfigJSON,
@@ -221,6 +226,7 @@ struct WebView: UIViewRepresentable {
                     if let tc = dict["toColor"] as? String { self.toColor = tc }
                     if let ac = dict["arrowColor"] as? String { self.arrowColor = ac }
                     self.autoActive = (dict["auto"] as? Bool) ?? false
+                    if let sd = dict["stealthDot"] as? Bool { self.showStealthDot = sd }
                 }
             }
 
@@ -328,6 +334,7 @@ struct WebView: UIViewRepresentable {
                             if let tc = guiCfg["toColor"] as? String { self.toColor = tc }
                             if let ac = guiCfg["arrowColor"] as? String { self.arrowColor = ac }
                             self.autoActive = (guiCfg["auto"] as? Bool) ?? false
+                            self.showStealthDot = (guiCfg["stealthDot"] as? Bool) ?? true
                             if let cfgData = try? JSONSerialization.data(withJSONObject: guiCfg, options: [.sortedKeys]),
                                let cfgJson = String(data: cfgData, encoding: .utf8),
                                cfgJson != self.lastConfigJSON {
@@ -408,7 +415,7 @@ struct WebView: UIViewRepresentable {
                 if url.host == "cfg",
                    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
                     let intKeys: Set<String> = ["accuracy", "rating", "autoMode", "queueTc"]
-                    let boolKeys: Set<String> = ["accuracyOn", "multi", "arrows", "auto", "timing", "focusPause", "weakMoves", "proctorGuard", "autoTakes", "autoQueue"]
+                    let boolKeys: Set<String> = ["accuracyOn", "multi", "arrows", "auto", "timing", "focusPause", "weakMoves", "proctorGuard", "autoTakes", "autoQueue", "stealthDot"]
                     var dict: [String: Any] = [:]
                     for item in items {
                         let val = item.value ?? ""

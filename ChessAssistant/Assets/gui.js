@@ -23,6 +23,7 @@
     focusPause: true,
     weakMoves: false,
     proctorGuard: true,
+    stealthDot: true,
     autoTakes: false,
     autoMode: 0,
     autoQueue: false,
@@ -576,6 +577,17 @@
     queue();
   });
 
+  // ---------- stealth button ----------
+  // Shows the otherwise invisible hide button while stealth is on, so there
+  // is always a way back out of it.
+  var sdot = makeRow('stealthDot', 'Кнопка скрытия', false);
+  sdot.button.addEventListener('click', function () {
+    cfg.stealthDot = !cfg.stealthDot;
+    paintRow('stealthDot', cfg.stealthDot);
+    queue();
+    jelly(sdot.button);
+  });
+
   // ---------- auto ----------
   var auto = makeRow('auto', 'Авто ход', true);
   bindDots('auto');
@@ -969,6 +981,7 @@
       '&weakMoves=' + (cfg.weakMoves ? 1 : 0) +
       '&proctorGuard=' + (cfg.proctorGuard ? 1 : 0) +
       '&autoTakes=' + (cfg.autoTakes ? 1 : 0) +
+      '&stealthDot=' + (cfg.stealthDot ? 1 : 0) +
       '&autoMode=' + cfg.autoMode +
       '&autoQueue=' + (cfg.autoQueue ? 1 : 0) +
       '&queueTc=' + (cfg.queueTc | 0) +
@@ -1102,6 +1115,7 @@
     if (typeof c.weakMoves === 'boolean') cfg.weakMoves = c.weakMoves;
     if (typeof c.proctorGuard === 'boolean') cfg.proctorGuard = c.proctorGuard;
     if (typeof c.autoTakes === 'boolean') cfg.autoTakes = c.autoTakes;
+    if (typeof c.stealthDot === 'boolean') cfg.stealthDot = c.stealthDot;
     if (typeof c.autoQueue === 'boolean') cfg.autoQueue = c.autoQueue;
     if (typeof c.queueTc === 'number') {
       cfg.queueTc = Math.max(0, Math.min(3, Math.round(c.queueTc)));
@@ -1122,6 +1136,7 @@
     if (c.arrowColor) cfg.arrowColor = c.arrowColor;
     paintRow('multi', cfg.multi);
     paintRow('auto', cfg.auto);
+    paintRow('stealthDot', cfg.stealthDot);
     paintAccuracy();
     renderSeg();
     renderEngines();
@@ -1148,6 +1163,7 @@
           accuracy: cfg.accuracy, accuracyOn: cfg.accuracyOn, rating: cfg.rating,
           multi: cfg.multi, auto: cfg.auto, timing: cfg.timing, focusPause: cfg.focusPause,
           weakMoves: cfg.weakMoves, proctorGuard: cfg.proctorGuard,
+          stealthDot: cfg.stealthDot,
           autoTakes: cfg.autoTakes,
           autoQueue: cfg.autoQueue,
           queueTc: cfg.queueTc,

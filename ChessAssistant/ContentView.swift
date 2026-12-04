@@ -20,6 +20,7 @@ struct ContentView: View {
     @State private var isBarCollapsed = false
     @State private var hintsVisible = true
     @State private var isStealth = false
+    @State private var showStealthDot = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -115,6 +116,7 @@ struct ContentView: View {
                     evalText: $evalText,
                     autoActive: $autoActive,
                     debugStatus: $debugStatus,
+                    showStealthDot: $showStealthDot,
                     reloadTrigger: reloadTrigger,
                     menuTrigger: menuTrigger,
                     backTrigger: backTrigger,
@@ -185,6 +187,8 @@ struct ContentView: View {
                 }
 
                 // Invisible stealth toggle: bottom-right corner, no visuals.
+                // While stealth is on it becomes a faint dot, so there is
+                // always a way back out (the menu row can hide that dot).
                 VStack {
                     Spacer()
                     HStack {
@@ -192,6 +196,16 @@ struct ContentView: View {
                         Color.clear
                             .frame(width: 48, height: 48)
                             .contentShape(Rectangle())
+                            .overlay(
+                                Group {
+                                    if isStealth && showStealthDot {
+                                        Circle()
+                                            .fill(Color.white.opacity(0.22))
+                                            .frame(width: 16, height: 16)
+                                    }
+                                },
+                                alignment: .center
+                            )
                             .onTapGesture {
                                 withAnimation(.easeInOut(duration: 0.15)) {
                                     isStealth.toggle()

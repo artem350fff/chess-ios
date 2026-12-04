@@ -184,7 +184,13 @@
     CF.setStealth = function (v) {
         CF.stealth = !!v;
         if (CF.stealth) { CF.marker = false; status('СТЕЛС'); }
-        else status('ХИНТ ВКЛ');
+        else {
+            status('ХИНТ ВКЛ');
+            // Leaving stealth is the only path that arrives here with the
+            // marker down and the hint already computed, so it has to put the
+            // hint back itself: scan() only redraws while the marker is up.
+            drawHint();
+        }
     };
 
     CF.setDepth = function (ms) {
