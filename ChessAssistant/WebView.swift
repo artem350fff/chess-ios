@@ -54,6 +54,16 @@ struct WebView: UIViewRepresentable {
 
         let contentController = config.userContentController
         contentController.add(context.coordinator, name: "sfIn")
+        contentController.add(context.coordinator, name: "caCfg")
+
+        // Seed the saved settings before the page scripts boot, so a reload or
+        // a fresh launch never flashes the defaults.
+        let seeded = UserDefaults.standard.string(forKey: "ca_saved_cfg") ?? "null"
+        contentController.addUserScript(WKUserScript(
+            source: "window.__caSavedCfg = \(seeded);",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
 
         for name in ["cheat", "gui"] {
             if let path = Bundle.main.path(forResource: name, ofType: "js"),
@@ -275,6 +285,7 @@ struct WebView: UIViewRepresentable {
             hintTimer = nil
             progressObs = nil
             mainWebView?.configuration.userContentController.removeScriptMessageHandler(forName: "sfIn")
+            mainWebView?.configuration.userContentController.removeScriptMessageHandler(forName: "caCfg")
             engine.shutdown()
         }
 
@@ -396,6 +407,16 @@ struct WebView: UIViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "caCfg", let json = message.body as? String {
+                // The settings panel saves on every change; keep the last good
+                // snapshot for the next launch.
+                if let data = json.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: data),
+                   JSONSerialization.isValidJSONObject(obj) {
+                    UserDefaults.standard.set(json, forKey: self.savedCfgKey)
+                }
+                return
+            }
             guard message.name == "sfIn", let cmd = message.body as? String else { return }
             // Track whose turn it is so UCI's side-to-move scores can be shown
             // from White's point of view.

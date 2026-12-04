@@ -677,35 +677,13 @@
     jelly(takesBtn);
   });
 
-  // Auto game queue: join the quick pairing pool with the chosen clock,
-  // play it out, then join the next one. Off by default.
+  // ---------- auto match launcher ----------
+  // Own tab: the row arms the queue, the submenu picks the clock. The queue
+  // joins the pool, plays the game out and joins the next one.
   var QUEUE_TCS = ['Пуля 1+0', 'Блиц 3+0', 'Рапид 10+0', 'Рапид 15+10'];
-  var queueLine = el('div',
-    'display:flex;align-items:center;justify-content:space-between;gap:8px;' +
-    'margin-bottom:8px;color:rgba(255,255,255,.72);font-size:11px;', autoInner);
-  queueLine.className = 'glass-menu-row is-queue';
-  el('span', 'font:500 11px/1.3 Inter,"Segoe UI",system-ui,sans-serif;', queueLine, 'Авто-партии');
-  var queueBtn = el('button',
-    'position:relative;overflow:hidden;isolation:isolate;flex:none;padding:5px 12px;' +
-    'border:0;border-radius:7px;background:rgba(255,255,255,.08);' +
-    'color:rgba(255,255,255,.68);font:500 9.5px/1 Inter,sans-serif;cursor:pointer;' +
-    'transition:color 280ms ease;', queueLine);
-  queueBtn.type = 'button';
-  queueBtn.className = 'glass-queue';
-  var queueFill = el('span',
-    'position:absolute;left:0;top:0;right:0;bottom:0;z-index:0;border-radius:inherit;background:' + FILL_GRAD + ';' +
-    'transform:scaleX(0);transform-origin:left center;pointer-events:none;' +
-    'transition:transform 520ms ' + EASE + ';', queueBtn);
-  var queueLabel = el('span', 'position:relative;z-index:1;', queueBtn, 'выкл');
-  function renderQueue() {
-    var on = !!cfg.autoQueue;
-    queueFill.style.transform = 'scaleX(' + (on ? 1 : 0) + ')';
-    queueBtn.style.color = on ? '#fff' : 'rgba(255,255,255,.68)';
-    queueLabel.textContent = on ? 'вкл' : 'выкл';
-    renderQueueTc();
-  }
-  queueBtn.addEventListener('click', function (e) {
-    e.stopPropagation();
+  var match = makeRow('match', 'Авто запуск матча', true);
+  bindDots('match');
+  match.button.addEventListener('click', function () {
     cfg.autoQueue = !cfg.autoQueue;
     // A queued game is played by the mover, so it has to come along.
     if (cfg.autoQueue) {
@@ -716,15 +694,21 @@
     }
     renderQueue();
     queue();
-    jelly(queueBtn);
+    jelly(match.button);
   });
+
+  var matchInner = menuFor('match');
+  function renderQueue() {
+    paintRow('match', !!cfg.autoQueue);
+    renderQueueTc();
+  }
 
   // Visible, direct selection rather than cycling through controls one by one.
   var tcLine = el('div',
     'display:flex;flex-direction:column;gap:6px;margin-bottom:8px;' +
-    'color:rgba(255,255,255,.72);font-size:11px;', autoInner);
+    'color:rgba(255,255,255,.72);font-size:11px;', matchInner);
   tcLine.className = 'glass-menu-row is-queue-tc';
-  el('span', 'font:500 11px/1.3 Inter,"Segoe UI",system-ui,sans-serif;', tcLine, 'Время партии');
+  el('span', 'font:500 11px/1.3 Inter,"Segoe UI",system-ui,sans-serif;', tcLine, 'Режим игры');
   var tcButtonsRow = el('div', 'display:flex;flex-wrap:wrap;gap:4px;', tcLine);
   var tcButtons = [];
   QUEUE_TCS.forEach(function (label, i) {
@@ -964,6 +948,14 @@
   }
   function pushConfig() {
     queued = 0;
+    // Persist on every change: page storage survives reloads and finished
+    // games, the native snapshot survives an app restart.
+    try { localStorage.setItem('ca_cfg', JSON.stringify(cfg)); } catch (e) {}
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.caCfg) {
+        window.webkit.messageHandlers.caCfg.postMessage(JSON.stringify(cfg));
+      }
+    } catch (e) {}
     // Primary path: the JS bridge. On lichess an active game installs an
     // beforeunload handler, so the old ca://cfg navigation popped
     // "Do you want to close the page?" and the config never arrived.
@@ -1180,6 +1172,20 @@
       };
     }
   };
+  // Saved settings: page-local storage first (survives reloads, finished games
+  // and app restarts), then whatever the native side seeded at document start.
+  try {
+    var rawSaved = null;
+    try { rawSaved = localStorage.getItem('ca_cfg'); } catch (e) {}
+    if (!rawSaved && window.__caSavedCfg) rawSaved = JSON.stringify(window.__caSavedCfg);
+    if (rawSaved) {
+      var saved = JSON.parse(rawSaved);
+      Object.keys(saved).forEach(function (k) {
+        if (saved[k] !== null && typeof saved[k] !== 'undefined') cfg[k] = saved[k];
+      });
+    }
+  } catch (e) {}
   apply(cfg);
+  try { if (window.__ca && window.__ca.setConfig) window.__ca.setConfig(cfg); } catch (e) {}
   document.documentElement.appendChild(root);
 })();
