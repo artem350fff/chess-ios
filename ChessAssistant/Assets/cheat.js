@@ -1597,6 +1597,41 @@
         return best;
     }
 
+    // In-game clocks, so the mover can keep our remaining time a step ahead of
+    // the opponent's instead of burning it on a fixed pause. Selectors cover
+    // the current chess.com clock markup; anything unreadable returns null.
+    function clockSeconds(txt) {
+        var m = String(txt || '').replace(/\s+/g, '').match(/^(\d+):(\d{2})(?:\.(\d))?$/);
+        if (!m) return null;
+        return parseInt(m[1], 10) * 60 + parseInt(m[2], 10) + (m[3] ? parseInt(m[3], 10) / 10 : 0);
+    }
+
+    function inGameClocks() {
+        var out = { my: null, opp: null };
+        var els = document.querySelectorAll('.clock-component.clock-white, .clock-component.clock-black');
+        for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            var white = el.classList.contains('clock-white');
+            var node = el.querySelector('.clock-time-monospace') || el;
+            var t = clockSeconds(node.textContent);
+            if (t === null) continue;
+            if ((white && CF.myColor === 'w') || (!white && CF.myColor === 'b')) out.my = t;
+            else out.opp = t;
+        }
+        return out;
+    }
+
+    // Keep the clock gap inside 1-3 s: with no lead the move leaves at once,
+    // with a thin lead it only gets a token pause.
+    function clockClamp(delay) {
+        var c = inGameClocks();
+        if (c.my === null || c.opp === null) return delay;
+        var gap = c.my - c.opp;
+        if (gap < 1) return Math.min(delay, 80);
+        if (gap < 3) return Math.min(delay, 450);
+        return delay;
+    }
+
     function scheduleAuto(fen, mv, delay) {
         cancelAuto();
         if (CF.config.autoTakes && !isCaptureMvFor(fen, mv)) {
@@ -1608,6 +1643,7 @@
         CF.autoFen = fen;
         CF.autoMv = mv;
         CF.autoSetAt = Date.now();
+        delay = clockClamp(delay);
         CF.autoDue = CF.autoSetAt + delay;
         // Mode 3: fire when the on-screen countdown reaches 0, i.e. one second
         // before the stored deadline that the display is aligned to.
@@ -2904,8 +2940,12 @@
             location.href = 'https://www.chess.com/play/online'; return;
         }
         if (!/^\/play\/online\/?$/.test(path)) {
-            status('Авто-партии: откройте главную или онлайн-лобби');
-            CF.queueAt = now + 5000; return;
+            // First start counts too: from any non-game page go straight to the
+            // pairing lobby instead of waiting for the user to open it.
+            CF.queueStep = 'home';
+            CF.queueAt = now + 8000;
+            status('Авто-партии: открываем лобби');
+            location.href = 'https://www.chess.com/play/online'; return;
         }
         var seeking = chessQueueFind(document, '.seek-panel-indicator-seek:not(.seek-panel-indicator-hidden), .seek-panel-indicator-cancel');
         if (seeking) {

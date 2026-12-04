@@ -1,5 +1,6 @@
 // ChessAssistant/ContentView.swift
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @State private var reloadTrigger = 0
@@ -143,5 +144,11 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .ignoresSafeArea(edges: .bottom)
+        // Keep the phone awake while the mover is on: locking the screen stops
+        // the web view and the game runs out of clock.
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = autoActive }
+        .onChange(of: autoActive) { value in
+            UIApplication.shared.isIdleTimerDisabled = value
+        }
     }
 }
