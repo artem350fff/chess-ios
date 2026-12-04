@@ -5,9 +5,16 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+# One build at a time; a queued duplicate would just fight for the same
+# macOS runner slot.
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
