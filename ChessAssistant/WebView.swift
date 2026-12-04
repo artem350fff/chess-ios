@@ -430,9 +430,13 @@ struct WebView: UIViewRepresentable {
                         if item.name == "toColor" { DispatchQueue.main.async { self.toColor = val } }
                         if item.name == "arrowColor" { DispatchQueue.main.async { self.arrowColor = val } }
                     }
-                    if let data = try? JSONSerialization.data(withJSONObject: dict),
+                    if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]),
                        let json = String(data: data, encoding: .utf8) {
                         self.lastConfigJSON = json
+                        // Persist right here: this is the path the settings panel
+                        // uses, and a restart has to bring it back even if the
+                        // page never answers another poll.
+                        UserDefaults.standard.set(json, forKey: self.savedCfgKey)
                         webView.evaluateJavaScript("window.__ca && window.__ca.setConfig(\(json));", completionHandler: nil)
                     }
                 }
@@ -445,12 +449,24 @@ struct WebView: UIViewRepresentable {
         private func applySavedConfig(_ json: String, to webView: WKWebView) {
             let restoreJS = """
             (function(){
-                if (window.__caRestored) return;
-                window.__caRestored = true;
-                var c = \(json);
-                window.__caLastGuiCfg = JSON.stringify(c);
-                if (window.__caGui && window.__caGui.apply) window.__caGui.apply(c);
-                if (window.__ca && window.__ca.setConfig) window.__ca.setConfig(c);
+                function push() {
+                    if (window.__caRestored) return true;
+                    // The page scripts land at document end; if this runs first
+                    // there is nothing to talk to yet, so wait instead of
+                    // burning the one-shot flag.
+                    if (!window.__caGui && !window.__ca) return false;
+                    window.__caRestored = true;
+                    var c = \(json);
+                    window.__caLastGuiCfg = JSON.stringify(c);
+                    if (window.__caGui && window.__caGui.apply) window.__caGui.apply(c);
+                    if (window.__ca && window.__ca.setConfig) window.__ca.setConfig(c);
+                    return true;
+                }
+                if (push()) return;
+                var tries = 0;
+                var t = setInterval(function () {
+                    if (push() || ++tries > 20) clearInterval(t);
+                }, 250);
             })();
             """
             webView.evaluateJavaScript(restoreJS, completionHandler: nil)

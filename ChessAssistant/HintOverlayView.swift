@@ -192,7 +192,7 @@ struct HintOverlayView: View {
 
                     // 3. Accuracy badges (only when the Точность toggle is on)
                     ForEach(Array(state.arrows.enumerated()), id: \.element.id) { idx, item in
-                        if !item.label.isEmpty || !item.moveText.isEmpty {
+                        if !item.label.isEmpty {
                             let colors = variantColors(index: idx, isMain: item.main)
                             let accent = item.main ? ring : colors.arrow
                             let tRect = CGRect(
@@ -201,11 +201,7 @@ struct HintOverlayView: View {
                                 width: item.to.w * sx,
                                 height: item.to.h * sy
                             )
-                            let suffix = item.label.isEmpty ? "" : " \(item.label)"
-                            let badgeText = state.arrows.count > 1
-                                ? "#\(idx + 1) \(item.moveText)\(suffix)"
-                                : (item.moveText.isEmpty ? item.label : item.moveText + suffix)
-                            Text(badgeText)
+                            Text(item.label)
                                 .font(.system(size: 10, weight: .heavy, design: .rounded))
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 5)

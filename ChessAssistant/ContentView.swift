@@ -17,81 +17,45 @@ struct ContentView: View {
     @State private var evalText: String = "0.0"
     @State private var autoActive = false
     @State private var debugStatus = ""
-    @State private var isBarCollapsed = false
-    @State private var hintsVisible = true
     @State private var isStealth = false
     @State private var showStealthDot = true
 
+    private var floatingControls: some View {
+        HStack(spacing: 8) {
+            if isLoading {
+                ProgressView()
+                    .scaleEffect(0.7)
+                    .padding(6)
+                    .background(.ultraThinMaterial)
+                    .clipShape(Circle())
+            }
+            Text(evalText)
+                .font(.caption2.monospacedDigit().bold())
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(.ultraThinMaterial)
+                .clipShape(Capsule())
+            Button(action: { backTrigger += 1 }) {
+                Image(systemName: "chevron.left")
+                    .font(.caption)
+                    .padding(9)
+                    .background(.ultraThinMaterial)
+                    .clipShape(Circle())
+            }
+            Button(action: { menuTrigger += 1 }) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.caption)
+                    .padding(9)
+                    .background(.ultraThinMaterial)
+                    .clipShape(Circle())
+            }
+        }
+        .padding(.top, 46)
+        .padding(.trailing, 10)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            if !isBarCollapsed && !isStealth {
-                HStack(spacing: 8) {
-                    Text("CA")
-                        .font(.headline)
-                    Text(engineReady ? "SF: OK" : "SF: ...")
-                        .font(.caption2.bold())
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(engineReady ? Color.green.opacity(0.22) : Color.orange.opacity(0.22))
-                        .foregroundColor(engineReady ? .green : .orange)
-                        .cornerRadius(5)
-                    Text(evalText)
-                        .font(.caption2.monospacedDigit().bold())
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.18))
-                        .cornerRadius(5)
-                    if let hs = hintState, !hs.arrows.isEmpty {
-                        Text("H:\(hs.arrows.count)")
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.teal.opacity(0.22))
-                            .foregroundColor(.teal)
-                            .cornerRadius(5)
-                    }
-                    if autoActive {
-                        Text("AUTO")
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.blue.opacity(0.22))
-                            .foregroundColor(.blue)
-                            .cornerRadius(5)
-                    }
-                    if isLoading {
-                        ProgressView()
-                            .scaleEffect(0.75)
-                    }
-                    Spacer()
-                    Button(action: { backTrigger += 1 }) {
-                        Image(systemName: "chevron.left")
-                    }
-                    Button(action: { hintsVisible.toggle() }) {
-                        Image(systemName: hintsVisible ? "eye" : "eye.slash")
-                            .foregroundColor(hintsVisible ? .primary : .secondary)
-                    }
-                    Button(action: { menuTrigger += 1 }) {
-                        Label("Mod", systemImage: "slider.horizontal.3")
-                            .font(.subheadline)
-                    }
-                    Button(action: { reloadTrigger += 1 }) {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    Button(action: { withAnimation(.easeInOut(duration: 0.2)) { isBarCollapsed = true } }) {
-                        Image(systemName: "chevron.up")
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color(.systemBackground))
-
-                if isLoading {
-                    ProgressView(value: progress)
-                        .progressViewStyle(.linear)
-                }
-            }
-
             if let errorText {
                 Text(errorText)
                     .font(.caption)
@@ -129,12 +93,10 @@ struct ContentView: View {
                         fromColorHex: fromColor,
                         toColorHex: toColor,
                         arrowColorHex: arrowColor,
-                        visible: hintsVisible
+                        visible: true
                     )
-                }
 
-                // Minimalist 3pt Eval Bar along the left edge
-                if !isStealth {
+                    // Minimalist 3pt Eval Bar along the left edge
                     GeometryReader { geo in
                         VStack(spacing: 0) {
                             Color.black.opacity(0.65)
@@ -146,55 +108,19 @@ struct ContentView: View {
                         .animation(.easeOut(duration: 0.25), value: evalRatio)
                     }
                     .allowsHitTesting(false)
+
+                    floatingControls
                 }
 
-                if isBarCollapsed && !isStealth {
-                    VStack {
-                        Spacer()
-                        HStack(spacing: 6) {
-                            Text(evalText)
-                                .font(.caption2.monospacedDigit().bold())
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 5)
-                                .background(.ultraThinMaterial)
-                                .clipShape(Capsule())
-                            Button(action: { hintsVisible.toggle() }) {
-                                Image(systemName: hintsVisible ? "eye" : "eye.slash")
-                                    .font(.caption)
-                                    .padding(8)
-                                    .background(.ultraThinMaterial)
-                                    .clipShape(Circle())
-                            }
-                            Button(action: { menuTrigger += 1 }) {
-                                Image(systemName: "slider.horizontal.3")
-                                    .font(.caption)
-                                    .padding(8)
-                                    .background(.ultraThinMaterial)
-                                    .clipShape(Circle())
-                            }
-                            Button(action: { withAnimation(.easeInOut(duration: 0.2)) { isBarCollapsed = false } }) {
-                                Image(systemName: "chevron.down")
-                                    .font(.caption)
-                                    .padding(8)
-                                    .background(.ultraThinMaterial)
-                                    .clipShape(Circle())
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    .padding(.trailing, 10)
-                    .padding(.bottom, 62)
-                }
-
-                // Invisible stealth toggle: bottom-right corner, no visuals.
-                // While stealth is on it becomes a faint dot, so there is
-                // always a way back out (the menu row can hide that dot).
+                // Invisible stealth toggle: bottom-right corner only, spread
+                // across a wide strip so it is easy to hit. While stealth is
+                // on it shows a faint dot so there is always a way back out.
                 VStack {
                     Spacer()
                     HStack {
                         Spacer()
                         Color.clear
-                            .frame(width: 48, height: 48)
+                            .frame(width: 120, height: 56)
                             .contentShape(Rectangle())
                             .overlay(
                                 Group {
@@ -215,7 +141,7 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .ignoresSafeArea(edges: .bottom)
         }
+        .ignoresSafeArea(edges: .bottom)
     }
 }

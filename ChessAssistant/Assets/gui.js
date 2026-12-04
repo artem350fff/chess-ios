@@ -1050,7 +1050,7 @@
 
   setInterval(function () {
     var g = guiState();
-    if (g && g.our && !g.auto && !g.proctor && !g.stealth) {
+    if (g && g.our && !g.proctor && !g.stealth && ((g.autoMode | 0) === 3 || !g.auto)) {
       // Red while the suggested move is still "powering up", green the moment
       // the countdown reaches zero.
       var ready = (g.delaySec | 0) <= 0;

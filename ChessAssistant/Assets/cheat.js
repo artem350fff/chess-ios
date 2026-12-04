@@ -324,7 +324,7 @@
                 if (CF.config.auto) {
                     CF.autoFen = bfen;
                     CF.autoMv = bmv;
-                    CF.autoDue = Date.now() + (CF.config.autoMode === 3 ? 0 : (CF.config.autoMode === 2 ? 400 + Math.random() * 300 : 650));
+                    CF.autoDue = Date.now() + (CF.config.autoMode === 3 ? 1200 + Math.random() * 800 : (CF.config.autoMode === 2 ? 400 + Math.random() * 300 : 650));
                     scheduleAuto(bfen, bmv, Math.max(60, CF.autoDue - Date.now()));
                 }
             } else if (CF.config.auto && CF.autoMv) {
@@ -333,8 +333,7 @@
         }
         if (modeChanged && CF.config.auto && CF.autoMv && CF.autoFen === currentFen()) {
             var wait = Math.max(60, CF.autoDue - Date.now());
-            if (CF.config.autoMode === 3) wait = 0;
-            else if (CF.config.autoMode === 2) wait = Math.min(wait, 320 + Math.random() * 330);
+            if (CF.config.autoMode === 2) wait = Math.min(wait, 320 + Math.random() * 330);
             scheduleAuto(CF.autoFen, CF.autoMv, wait);
         }
 
@@ -1120,17 +1119,18 @@
         var mode = CF.config.autoMode | 0;
         if (!CF.config.timing) {
             CF.bestDelayMs = Math.round(850 + Math.random() * 550);
-            if (mode === 3) CF.bestDelayMs = 0;
+            if (mode === 3) CF.bestDelayMs = Math.round(1200 + Math.random() * 800);
             else if (mode === 2) CF.bestDelayMs = Math.round(320 + Math.random() * 330);
             CF.moveKind = 'без тайминга';
             return;
         }
         var c = features.complexity;
         if (mode === 3) {
-            // Мгновенно: no human pause at all — the move leaves the moment the
-            // countdown hits zero, i.e. straight after the engine answers.
-            CF.bestDelayMs = 0;
-            CF.moveKind = 'мгновенно';
+            // 0 сек: a short countdown that is actually visible, and the move
+            // leaves exactly when it reads zero (scheduleAuto and getGuiState
+            // share the same one-second alignment).
+            CF.bestDelayMs = Math.round(1200 + Math.random() * 800);
+            CF.moveKind = '0 сек';
             return;
         }
         if (mode === 2) {
@@ -1609,8 +1609,12 @@
         CF.autoMv = mv;
         CF.autoSetAt = Date.now();
         CF.autoDue = CF.autoSetAt + delay;
+        // Mode 3: fire when the on-screen countdown reaches 0, i.e. one second
+        // before the stored deadline that the display is aligned to.
+        var timerDelay = delay;
+        if ((CF.config.autoMode | 0) === 3 && delay > 1000) timerDelay = delay - 1000;
         if ((document.visibilityState || 'visible') === 'hidden') return;
-        CF.autoTimer = setTimeout(runAuto, Math.max(60, delay));
+        CF.autoTimer = setTimeout(runAuto, Math.max(60, timerDelay));
     }
 
     // Enabling auto after the analysis already finished must not wait for the
@@ -1766,16 +1770,24 @@
         CF.hiddenAt = 0;
         if (CF.config.auto && CF.autoMv && CF.autoFen && currentFen() === CF.autoFen) {
             if (CF.autoTimer) clearTimeout(CF.autoTimer);
-            CF.autoTimer = setTimeout(runAuto, Math.max(60, CF.autoDue - Date.now()));
+            var back = Math.max(60, CF.autoDue - Date.now());
+            if ((CF.config.autoMode | 0) === 3 && back > 1000) back -= 1000;
+            CF.autoTimer = setTimeout(runAuto, back);
         }
     });
 
     CF.getGuiState = function () {
         var left = CF.autoDue ? (CF.autoDue - Date.now()) : (CF.bestDelayMs || 1800);
+        // The countdown has to read 0 at the moment the move leaves. Mode 3
+        // fires one second before the deadline, so its displayed seconds are
+        // shifted by one to meet the mover exactly at 0.
+        var secs = Math.max(0, Math.ceil(left / 1000));
+        if ((CF.config.autoMode | 0) === 3 && CF.autoDue) secs = Math.max(0, secs - 1);
         return {
             our: !!(CF.board && CF.side === CF.myColor && !CF.proctor),
             auto: !!CF.config.auto,
-            delaySec: Math.max(0, Math.ceil(left / 1000)),
+            autoMode: CF.config.autoMode | 0,
+            delaySec: secs,
             kind: CF.moveKind || '',
             complexity: CF.complexity || 0,
             thinking: !!CF.busy,
@@ -1813,7 +1825,7 @@
         var preDelay = humanDelay(preC);
         if (CF.config.auto && preC >= 0.55) preDelay *= 1.6 + Math.random() * 0.4;
         if (CF.config.autoMode === 3) {
-            preDelay = 0;
+            preDelay = 1200 + Math.random() * 800;
         } else if (CF.config.autoMode === 2) {
             preDelay = (preC >= 0.78 || CF.lastMate)
                 ? 1000 + Math.random() * 200
