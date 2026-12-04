@@ -23,7 +23,11 @@
     focusPause: true,
     weakMoves: false,
     proctorGuard: true,
+    autoTakes: false,
     autoMode: 0,
+    autoQueue: false,
+    queueTc: 0,
+    engine: 'sf',
     opening: '',
     style: 'squares',
     fromColor: '#14B8A6',
@@ -343,7 +347,7 @@
     m.className = 'glass-menu';
     var inner = el('div', 'min-height:0;overflow:hidden;margin-top:4px;padding:10px;' + plateCss(10), m);
     inner.className = 'glass-menu-inner';
-    menus[key] = { root: m, inner: inner };
+    menus[key] = { root: m, inner: inner, defTransition: m.style.transition };
     return inner;
   }
 
@@ -352,13 +356,17 @@
     if (!m) return;
     if (open) {
       closeMenus(key, true);
+      m.root.style.transition = m.defTransition || '';
       m.root.style.maxHeight = (m.inner.scrollHeight + 6) + 'px';
       m.root.style.opacity = '1';
       m.root.style.transform = 'translateY(0)';
       m.root.style.pointerEvents = 'auto';
       openMenu = key;
     } else {
-      m.root.style.maxHeight = instant ? '0px' : '0px';
+      // Instant close (opening another row) must not animate; the plain close
+      // keeps the 320ms collapse.
+      m.root.style.transition = instant ? 'none' : (m.defTransition || '');
+      m.root.style.maxHeight = '0px';
       m.root.style.opacity = '0';
       m.root.style.transform = 'translateY(-6px)';
       m.root.style.pointerEvents = 'none';
@@ -391,6 +399,55 @@
         toggleMenu(key);
       }
     });
+  }
+
+  // ---------- engine picker ----------
+  // Shared by the "multi" and "auto" submenus: one config key, two lists of
+  // buttons that must always show the same selection.
+  var ENGINE_OPTS = [
+    ['maia', 'Maia — 1100-1900 (legit) elo'],
+    ['nova', 'Nova — 500-2500 (legit) elo'],
+    ['sf', 'Stockfish — 2500-3600 (no legit) elo']
+  ];
+  var engineEls = [];
+  function renderEngines() {
+    engineEls.forEach(function (s) {
+      var on = cfg.engine === s.key;
+      s.fill.style.transform = 'scaleX(' + (on ? 1 : 0) + ')';
+      s.root.style.color = on ? '#fff' : 'rgba(255,255,255,.68)';
+    });
+  }
+  function enginePicker(parent) {
+    var line = el('div',
+      'display:flex;flex-direction:column;align-items:stretch;gap:6px;margin-bottom:8px;' +
+      'color:rgba(255,255,255,.72);font-size:11px;', parent);
+    line.className = 'glass-menu-row is-engine';
+    el('span', 'font:500 11px/1.3 Inter,"Segoe UI",system-ui,sans-serif;', line, 'Движок');
+    var list = el('div', 'display:flex;flex-direction:column;gap:4px;width:100%;', line);
+    ENGINE_OPTS.forEach(function (p) {
+      var b = el('button',
+        'position:relative;overflow:hidden;isolation:isolate;width:100%;text-align:left;' +
+        'padding:5px 6px;border:0;border-radius:7px;background:rgba(255,255,255,.08);' +
+        'color:rgba(255,255,255,.68);font:500 9.5px/1.2 Inter,sans-serif;cursor:pointer;' +
+        'white-space:nowrap;transition:color 280ms ease;', list);
+      b.type = 'button';
+      b.className = 'glass-engine';
+      var f = el('span',
+        'position:absolute;left:0;top:0;right:0;bottom:0;z-index:0;border-radius:inherit;background:' + FILL_GRAD + ';' +
+        'transform:scaleX(0);transform-origin:left center;pointer-events:none;' +
+        'transition:transform 520ms ' + EASE + ';', b);
+      el('span', 'position:relative;z-index:1;', b, p[1]);
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (cfg.engine === p[0]) return;
+        cfg.engine = p[0];
+        renderEngines();
+        queue();
+        jelly(b);
+      });
+      engineEls.push({ key: p[0], root: b, fill: f });
+    });
+    renderEngines();
   }
 
   // ---------- multi ----------
@@ -440,6 +497,8 @@
       s.root.style.color = on ? '#fff' : 'rgba(255,255,255,.68)';
     });
   }
+
+  enginePicker(multiInner);
 
   var COLOR_ROWS = [['fromColor', 'Откуда'], ['toColor', 'Куда'], ['arrowColor', 'Стрелка']];
   COLOR_ROWS.forEach(function (p) {
@@ -522,6 +581,7 @@
   bindDots('auto');
   auto.button.addEventListener('click', function () {
     cfg.auto = !cfg.auto;
+    if (!cfg.auto && cfg.autoQueue) { cfg.autoQueue = false; renderQueue(); renderQueueTc(); }
     paintRow('auto', cfg.auto);
     queue();
     jelly(auto.button);
@@ -536,7 +596,7 @@
   var speedSeg = el('div', 'display:flex;gap:4px;flex-shrink:0;width:100%;', speedLine);
   speedSeg.className = 'glass-menu-seg';
   var modeEls = [];
-  [['0', 'Обычный'], ['2', 'Пуля']].forEach(function (p) {
+  [['0', 'Обычный'], ['2', 'Пуля'], ['3', '0 сек']].forEach(function (p) {
     var b = el('button',
       'position:relative;overflow:hidden;isolation:isolate;flex:1;text-align:center;' +
       'padding:5px 2px;border:0;border-radius:7px;background:rgba(255,255,255,.08);' +
@@ -565,6 +625,123 @@
       s.root.style.color = on ? '#fff' : 'rgba(255,255,255,.68)';
     });
   }
+
+  // Captures only: the hand plays the manoeuvres, the assistant steps in
+  // just to take a piece.
+  var takesLine = el('div',
+    'display:flex;align-items:center;justify-content:space-between;gap:8px;' +
+    'margin-bottom:8px;color:rgba(255,255,255,.72);font-size:11px;', autoInner);
+  takesLine.className = 'glass-menu-row is-takes';
+  el('span', 'font:500 11px/1.3 Inter,"Segoe UI",system-ui,sans-serif;', takesLine, 'Только взятия');
+  var takesBtn = el('button',
+    'position:relative;overflow:hidden;isolation:isolate;flex:none;padding:5px 12px;' +
+    'border:0;border-radius:7px;background:rgba(255,255,255,.08);' +
+    'color:rgba(255,255,255,.68);font:500 9.5px/1 Inter,sans-serif;cursor:pointer;' +
+    'transition:color 280ms ease;', takesLine);
+  takesBtn.type = 'button';
+  takesBtn.className = 'glass-takes';
+  var takesFill = el('span',
+    'position:absolute;left:0;top:0;right:0;bottom:0;z-index:0;border-radius:inherit;background:' + FILL_GRAD + ';' +
+    'transform:scaleX(0);transform-origin:left center;pointer-events:none;' +
+    'transition:transform 520ms ' + EASE + ';', takesBtn);
+  var takesLabel = el('span', 'position:relative;z-index:1;', takesBtn, 'выкл');
+  function renderTakes() {
+    var on = !!cfg.autoTakes;
+    takesFill.style.transform = 'scaleX(' + (on ? 1 : 0) + ')';
+    takesBtn.style.color = on ? '#fff' : 'rgba(255,255,255,.68)';
+    takesLabel.textContent = on ? 'вкл' : 'выкл';
+  }
+  takesBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    cfg.autoTakes = !cfg.autoTakes;
+    if (cfg.autoTakes && cfg.autoQueue) { cfg.autoQueue = false; renderQueue(); renderQueueTc(); }
+    // The rule only means something with the mover switched on.
+    if (cfg.autoTakes && !cfg.auto) {
+      cfg.auto = true;
+      paintRow('auto', true);
+    }
+    renderTakes();
+    queue();
+    jelly(takesBtn);
+  });
+
+  // Auto game queue: join the quick pairing pool with the chosen clock,
+  // play it out, then join the next one. Off by default.
+  var QUEUE_TCS = ['Пуля 1+0', 'Блиц 3+0', 'Рапид 10+0', 'Рапид 15+10'];
+  var queueLine = el('div',
+    'display:flex;align-items:center;justify-content:space-between;gap:8px;' +
+    'margin-bottom:8px;color:rgba(255,255,255,.72);font-size:11px;', autoInner);
+  queueLine.className = 'glass-menu-row is-queue';
+  el('span', 'font:500 11px/1.3 Inter,"Segoe UI",system-ui,sans-serif;', queueLine, 'Авто-партии');
+  var queueBtn = el('button',
+    'position:relative;overflow:hidden;isolation:isolate;flex:none;padding:5px 12px;' +
+    'border:0;border-radius:7px;background:rgba(255,255,255,.08);' +
+    'color:rgba(255,255,255,.68);font:500 9.5px/1 Inter,sans-serif;cursor:pointer;' +
+    'transition:color 280ms ease;', queueLine);
+  queueBtn.type = 'button';
+  queueBtn.className = 'glass-queue';
+  var queueFill = el('span',
+    'position:absolute;left:0;top:0;right:0;bottom:0;z-index:0;border-radius:inherit;background:' + FILL_GRAD + ';' +
+    'transform:scaleX(0);transform-origin:left center;pointer-events:none;' +
+    'transition:transform 520ms ' + EASE + ';', queueBtn);
+  var queueLabel = el('span', 'position:relative;z-index:1;', queueBtn, 'выкл');
+  function renderQueue() {
+    var on = !!cfg.autoQueue;
+    queueFill.style.transform = 'scaleX(' + (on ? 1 : 0) + ')';
+    queueBtn.style.color = on ? '#fff' : 'rgba(255,255,255,.68)';
+    queueLabel.textContent = on ? 'вкл' : 'выкл';
+    renderQueueTc();
+  }
+  queueBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    cfg.autoQueue = !cfg.autoQueue;
+    // A queued game is played by the mover, so it has to come along.
+    if (cfg.autoQueue) {
+      cfg.auto = true;
+      cfg.autoTakes = false;
+      paintRow('auto', true);
+      renderTakes();
+    }
+    renderQueue();
+    queue();
+    jelly(queueBtn);
+  });
+
+  // Visible, direct selection rather than cycling through controls one by one.
+  var tcLine = el('div',
+    'display:flex;flex-direction:column;gap:6px;margin-bottom:8px;' +
+    'color:rgba(255,255,255,.72);font-size:11px;', autoInner);
+  tcLine.className = 'glass-menu-row is-queue-tc';
+  el('span', 'font:500 11px/1.3 Inter,"Segoe UI",system-ui,sans-serif;', tcLine, 'Время партии');
+  var tcButtonsRow = el('div', 'display:flex;flex-wrap:wrap;gap:4px;', tcLine);
+  var tcButtons = [];
+  QUEUE_TCS.forEach(function (label, i) {
+    var btn = el('button',
+      'border:0;border-radius:7px;padding:6px 8px;cursor:pointer;' +
+      'font:500 10px/1.15 Inter,system-ui,sans-serif;transition:background 200ms,color 200ms;',
+      tcButtonsRow, label);
+    btn.type = 'button';
+    btn.className = 'glass-queue-tc';
+    btn.setAttribute('aria-label', label);
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      cfg.queueTc = i;
+      renderQueueTc();
+      queue();
+      jelly(btn);
+    });
+    tcButtons.push(btn);
+  });
+  function renderQueueTc() {
+    tcButtons.forEach(function (btn, i) {
+      var selected = (cfg.queueTc | 0) === i;
+      btn.style.background = selected ? '#0f8d82' : 'rgba(255,255,255,.08)';
+      btn.style.color = selected ? '#fff' : 'rgba(255,255,255,.68)';
+      btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    });
+  }
+
+  enginePicker(autoInner);
 
   var openLine = el('div',
     'display:flex;flex-direction:column;gap:5px;' +
@@ -680,12 +857,22 @@
     draft.s = clamp(((e.clientX - r.left) / r.width) * 100, 0, 100);
     draft.v = clamp(100 - ((e.clientY - r.top) / r.height) * 100, 0, 100);
     paintPicker();
+    liveColor();
   }
   function pickHue(e) {
     var r = hue.getBoundingClientRect();
     if (!r.width) return;
     draft.h = clamp(((e.clientX - r.left) / r.width) * 360, 0, 360);
     paintPicker();
+    liveColor();
+  }
+  // The colour follows the finger instead of waiting for OK, so the layer on
+  // the board changes while the picker is still open.
+  function liveColor() {
+    if (!openColor) return;
+    cfg[openColor] = hsv2hex(draft.h, draft.s, draft.v);
+    renderColors();
+    queue();
   }
   area.addEventListener('pointerdown', function (e) {
     e.preventDefault(); e.stopPropagation();
@@ -765,6 +952,12 @@
   }
   function pushConfig() {
     queued = 0;
+    // Primary path: the JS bridge. On lichess an active game installs an
+    // beforeunload handler, so the old ca://cfg navigation popped
+    // "Do you want to close the page?" and the config never arrived.
+    if (window.caHost && typeof window.caHost.cfg === 'function') {
+      try { window.caHost.cfg(JSON.stringify(cfg)); return; } catch (e) {}
+    }
     var url = 'ca://cfg?accuracy=' + cfg.accuracy +
       '&accuracyOn=' + (cfg.accuracyOn ? 1 : 0) +
       '&rating=' + cfg.rating +
@@ -775,7 +968,11 @@
       '&focusPause=' + (cfg.focusPause ? 1 : 0) +
       '&weakMoves=' + (cfg.weakMoves ? 1 : 0) +
       '&proctorGuard=' + (cfg.proctorGuard ? 1 : 0) +
+      '&autoTakes=' + (cfg.autoTakes ? 1 : 0) +
       '&autoMode=' + cfg.autoMode +
+      '&autoQueue=' + (cfg.autoQueue ? 1 : 0) +
+      '&queueTc=' + (cfg.queueTc | 0) +
+      '&engine=' + encodeURIComponent(cfg.engine || 'sf') +
       '&opening=' + encodeURIComponent(cfg.opening || '') +
       '&style=' + cfg.style +
       '&fromColor=' + encodeURIComponent(cfg.fromColor) +
@@ -840,8 +1037,15 @@
 
   setInterval(function () {
     var g = guiState();
-    if (g && g.our && !g.auto && !g.proctor) {
-      showToast('Лучшее время хода - через ' + g.delaySec + ' секунд.');
+    if (g && g.our && !g.auto && !g.proctor && !g.stealth) {
+      // Red while the suggested move is still "powering up", green the moment
+      // the countdown reaches zero.
+      var ready = (g.delaySec | 0) <= 0;
+      toast.style.boxShadow = ready
+        ? '0 0 0 1.5px #22c55e, 0 12px 30px rgba(0,0,0,.35)'
+        : '0 0 0 1.5px #ef4444, 0 12px 30px rgba(0,0,0,.35)';
+      toastText.style.color = ready ? '#22c55e' : TEXT;
+      showToast('Лучший ход - через ' + g.delaySec + ' секунд.');
     } else {
       hideToast();
     }
@@ -897,11 +1101,17 @@
     if (typeof c.focusPause === 'boolean') cfg.focusPause = c.focusPause;
     if (typeof c.weakMoves === 'boolean') cfg.weakMoves = c.weakMoves;
     if (typeof c.proctorGuard === 'boolean') cfg.proctorGuard = c.proctorGuard;
+    if (typeof c.autoTakes === 'boolean') cfg.autoTakes = c.autoTakes;
+    if (typeof c.autoQueue === 'boolean') cfg.autoQueue = c.autoQueue;
+    if (typeof c.queueTc === 'number') {
+      cfg.queueTc = Math.max(0, Math.min(3, Math.round(c.queueTc)));
+    }
     if (typeof c.autoMode === 'number') {
-      cfg.autoMode = clamp(Math.round(c.autoMode), 0, 2);
+      cfg.autoMode = clamp(Math.round(c.autoMode), 0, 3);
       if (cfg.autoMode === 1) cfg.autoMode = 2;
     }
     if (typeof c.opening === 'string') cfg.opening = c.opening;
+    if (c.engine === 'maia' || c.engine === 'nova' || c.engine === 'sf') cfg.engine = c.engine;
     if (typeof c.arrows === 'boolean') cfg.arrows = c.arrows;
     if (c.style === 'arrows' || c.style === 'squares') {
       cfg.style = c.style;
@@ -914,8 +1124,12 @@
     paintRow('auto', cfg.auto);
     paintAccuracy();
     renderSeg();
+    renderEngines();
     renderColors();
     renderAutoMode();
+    renderTakes();
+    renderQueue();
+    renderQueueTc();
     openInput.value = cfg.opening || '';
   }
 
@@ -934,7 +1148,10 @@
           accuracy: cfg.accuracy, accuracyOn: cfg.accuracyOn, rating: cfg.rating,
           multi: cfg.multi, auto: cfg.auto, timing: cfg.timing, focusPause: cfg.focusPause,
           weakMoves: cfg.weakMoves, proctorGuard: cfg.proctorGuard,
-          autoMode: cfg.autoMode, opening: cfg.opening,
+          autoTakes: cfg.autoTakes,
+          autoQueue: cfg.autoQueue,
+          queueTc: cfg.queueTc,
+          autoMode: cfg.autoMode, engine: cfg.engine, opening: cfg.opening,
           style: cfg.style, fromColor: cfg.fromColor, toColor: cfg.toColor, arrowColor: cfg.arrowColor
         },
         openMenu: openMenu, openColor: openColor,

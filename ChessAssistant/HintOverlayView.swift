@@ -12,10 +12,19 @@ struct HintArrow: Equatable, Identifiable {
     let index: Int
     let from: HintRect
     let to: HintRect
+    let mv: String
     let label: String
     let main: Bool
 
-    var id: String { "\(index)-\(main)-\(label)" }
+    var id: String { "\(index)-\(main)-\(mv)-\(label)" }
+
+    /// "e2e4" -> "E2→E4"; empty when the host did not send a move.
+    var moveText: String {
+        guard mv.count >= 4 else { return "" }
+        let from = mv.prefix(2).uppercased()
+        let to = mv.dropFirst(2).prefix(2).uppercased()
+        return "\(from)→\(to)"
+    }
 }
 
 struct HintState: Equatable {
@@ -26,6 +35,7 @@ struct HintState: Equatable {
     let viewH: CGFloat
     let ox: CGFloat
     let oy: CGFloat
+    let delaySec: Int
 }
 
 struct HintOverlayView: View {
@@ -58,6 +68,10 @@ struct HintOverlayView: View {
             if visible, let state = hintState, state.viewW > 10, state.viewH > 10, !state.arrows.isEmpty {
                 let sx = geo.size.width / state.viewW
                 let sy = geo.size.height / state.viewH
+                // Red while the countdown is still running, green once it
+                // reaches zero (the move is "charged").
+                let ready = state.delaySec <= 0
+                let ring = ready ? Color(hex: "#22C55E") : Color(hex: "#EF4444")
 
                 ZStack {
                     // 1. Square highlights (always subtle in arrows mode, stronger in squares mode)
@@ -94,13 +108,13 @@ struct HintOverlayView: View {
                                 .fill(colors.to.opacity(fillOp))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 5)
-                                        .stroke(colors.to.opacity(strokeOp), lineWidth: lw)
+                                        .stroke((item.main ? ring : colors.to).opacity(strokeOp), lineWidth: lw)
                                 )
                                 .frame(width: max(4, tRect.width - 2), height: max(4, tRect.height - 2))
                                 .position(x: tRect.midX, y: tRect.midY)
                         } else if item.main {
                             RoundedRectangle(cornerRadius: 5)
-                                .stroke(colors.to.opacity(0.65), lineWidth: 2)
+                                .stroke(ring.opacity(0.85), lineWidth: 2)
                                 .frame(width: max(4, tRect.width - 2), height: max(4, tRect.height - 2))
                                 .position(x: tRect.midX, y: tRect.midY)
                         }
@@ -176,17 +190,21 @@ struct HintOverlayView: View {
                         }
                     }
 
-                    // 3. Accuracy badges (always shown!)
+                    // 3. Accuracy badges (only when the Точность toggle is on)
                     ForEach(Array(state.arrows.enumerated()), id: \.element.id) { idx, item in
-                        if !item.label.isEmpty {
+                        if !item.label.isEmpty || !item.moveText.isEmpty {
                             let colors = variantColors(index: idx, isMain: item.main)
+                            let accent = item.main ? ring : colors.arrow
                             let tRect = CGRect(
                                 x: (item.to.x - state.ox) * sx,
                                 y: (item.to.y - state.oy) * sy,
                                 width: item.to.w * sx,
                                 height: item.to.h * sy
                             )
-                            let badgeText = state.arrows.count > 1 ? "#\(idx + 1) \(item.label)" : item.label
+                            let suffix = item.label.isEmpty ? "" : " \(item.label)"
+                            let badgeText = state.arrows.count > 1
+                                ? "#\(idx + 1) \(item.moveText)\(suffix)"
+                                : (item.moveText.isEmpty ? item.label : item.moveText + suffix)
                             Text(badgeText)
                                 .font(.system(size: 10, weight: .heavy, design: .rounded))
                                 .foregroundColor(.white)
@@ -197,7 +215,7 @@ struct HintOverlayView: View {
                                         .fill(Color.black.opacity(0.78))
                                         .overlay(
                                             Capsule()
-                                                .stroke(colors.arrow.opacity(0.95), lineWidth: 1.2)
+                                                .stroke(accent.opacity(0.95), lineWidth: 1.2)
                                         )
                                 )
                                 .shadow(color: .black.opacity(0.4), radius: 2, y: 1)

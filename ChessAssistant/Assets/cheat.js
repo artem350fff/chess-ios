@@ -1,13 +1,61 @@
-// JavaScript / cheat.js / injected into chess.com inside Android WebView / board read + Stockfish hints.
+// JavaScript / cheat.js / injected into chess.com or lichess.org inside Android WebView / board read + Stockfish hints.
 (function () {
     'use strict';
     // No CFBridge, no __sf* globals. One neutral handle, attached to an engine
     // supplied by the host as a plain callback.
     if (window.__ca) return;
 
+    // Both sites ship the same feature set here; only the DOM and the move
+    // channel differ. The host app loads the matching site per build flavor.
+    var SITE = /lichess/i.test(String(window.location && window.location.host || '')) ? 'lichess' : 'chesscom';
+
+    // chessground refuses synthetic input: drag.start bails on e.isTrusted
+    // unless trustAllEvents is on (it is not), keyboardMove filters keyup the
+    // same way. On modern Chromium isTrusted is a non-configurable own
+    // property of every event — neither the prototype nor the instance can be
+    // shadowed, so the events we dispatch are always dropped there. The
+    // working path is calling the board's own handlers directly through the
+    // listener registry installed by hook.js before the page scripts run.
+    if (SITE === 'lichess') {
+        try {
+            var dsc = Object.getOwnPropertyDescriptor(Event.prototype, 'isTrusted');
+            if (dsc && typeof dsc.get === 'function' && dsc.configurable) {
+                Object.defineProperty(Event.prototype, 'isTrusted', {
+                    get: function () { return true; },
+                    configurable: true
+                });
+            }
+        } catch (e) {}
+        // Late injection (hook.js missed the page start): take the registry
+        // from here, listeners bound before this point stay unreachable.
+        if (!window.__caHook && typeof window.__caHookInstall === 'function') {
+            try { window.__caHookInstall(); } catch (e) {}
+        }
+    }
+
     var FILES = 'abcdefgh';
     var PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
     var PIECE_RU = { p: 'Пешка', n: 'Конь', b: 'Слон', r: 'Ладья', q: 'Ферзь', k: 'Король' };
+
+    // lichess stamps the whole round payload (player color, opponent rating,
+    // tournament id, starting FEN) into <script id="page-init-data"> and the
+    // page module deletes it right after boot. The host shim copies it into
+    // window.__caRoundInit before that happens; this only parses the copy.
+    function roundData() {
+        if (CF.__rd) return CF.__rd;
+        try {
+            var raw = window.__caRoundInit;
+            if (!raw) {
+                var s = document.getElementById('page-init-data');
+                if (s) raw = s.textContent;
+            }
+            if (raw) {
+                var o = JSON.parse(raw);
+                if (o && o.data && o.data.player && o.data.player.color) CF.__rd = o.data;
+            }
+        } catch (e) {}
+        return CF.__rd;
+    }
 
     var CF = {
         enabled: true,
@@ -28,6 +76,7 @@
         status: 'Нет игры',
         engineInit: false,
         engineSend: null,
+        mpv: 0,
         candidates: [],
         display: [],
         chosen: null,
@@ -39,6 +88,7 @@
         markerRect: '',
         autoTimer: 0,
         autoFen: '',
+        autoQuiet: '',
         autoBusy: false,
         blunderQuota: 0,
         blundersUsed: 0,
@@ -55,6 +105,8 @@
         autoMv: '',
         blunderMoves: [],
         oppElo: 0,
+        oppEloBest: 0,
+        eloBest: 0,
         oppEloTurn: -1,
         oppEloMissTurn: -1,
         iprSum: 0,
@@ -64,6 +116,7 @@
         awayMs: 0,
         awayCount: 0,
         proctor: false,
+        stealth: false,
         config: {
             accuracy: 78,
             accuracyOn: false,
@@ -74,7 +127,10 @@
             focusPause: true,
             weakMoves: false,
             proctorGuard: true,
+            autoTakes: false,
             autoMode: 0,
+            autoQueue: false,
+            queueTc: 0,
             opening: '',
             style: 'arrows',
             fromColor: '#14B8A6',
@@ -120,6 +176,14 @@
     CF.setEnabled = function (v) {
         CF.enabled = !!v;
         if (!CF.enabled) { clearHint(); CF.hint = null; status('ХИНТ ВЫКЛ'); }
+        else status('ХИНТ ВКЛ');
+    };
+
+    // Stealth: the hint layer disappears from the screen, analysis and the
+    // auto mover keep running.
+    CF.setStealth = function (v) {
+        CF.stealth = !!v;
+        if (CF.stealth) { CF.marker = false; status('СТЕЛС'); }
         else status('ХИНТ ВКЛ');
     };
 
@@ -180,7 +244,7 @@
             if (c.auto) armAuto();
         }
         if (typeof c.autoMode === 'number') {
-            var mode = Math.max(0, Math.min(2, Math.round(c.autoMode)));
+            var mode = Math.max(0, Math.min(3, Math.round(c.autoMode)));
             if (mode === 1) mode = 2; // Блиц убран: старые настройки уходят в пулю.
             if (mode !== CF.config.autoMode) {
                 CF.config.autoMode = mode;
@@ -194,6 +258,37 @@
         }
         if (typeof c.timing === 'boolean') CF.config.timing = c.timing;
         if (typeof c.focusPause === 'boolean') CF.config.focusPause = c.focusPause;
+        if (typeof c.autoTakes === 'boolean' && c.autoTakes !== CF.config.autoTakes) {
+            CF.config.autoTakes = c.autoTakes;
+            // The plan in flight was chosen under the old rule: drop it and
+            // re-arm so a capture is picked straight away.
+            cancelAuto();
+            armAuto();
+        }
+        if (typeof c.autoQueue === 'boolean' && c.autoQueue !== CF.config.autoQueue) {
+            CF.config.autoQueue = c.autoQueue;
+            CF.queueTries = 0;
+            CF.queueAt = 0;
+            CF.queueStep = '';
+            if (c.autoQueue) {
+                // The queue plays its own games: the mover has to be on.
+                if (!CF.config.auto) {
+                    CF.config.auto = true;
+                    armAuto();
+                }
+                status('Авто-партии: ждём');
+            }
+        }
+        if (typeof c.queueTc === 'number') {
+            var qtc = Math.max(0, Math.min(3, Math.round(c.queueTc)));
+            if (qtc !== CF.config.queueTc) {
+                CF.config.queueTc = qtc;
+                // A new clock means a new seek: drop the one in flight.
+                CF.queueTries = 0;
+                CF.queueAt = 0;
+                CF.queueStep = '';
+            }
+        }
         if (typeof c.proctorGuard === 'boolean') {
             CF.config.proctorGuard = c.proctorGuard;
             if (!c.proctorGuard) CF.proctor = false;
@@ -223,7 +318,7 @@
                 if (CF.config.auto) {
                     CF.autoFen = bfen;
                     CF.autoMv = bmv;
-                    CF.autoDue = Date.now() + (CF.config.autoMode === 2 ? 400 + Math.random() * 300 : 650);
+                    CF.autoDue = Date.now() + (CF.config.autoMode === 3 ? 0 : (CF.config.autoMode === 2 ? 400 + Math.random() * 300 : 650));
                     scheduleAuto(bfen, bmv, Math.max(60, CF.autoDue - Date.now()));
                 }
             } else if (CF.config.auto && CF.autoMv) {
@@ -232,7 +327,8 @@
         }
         if (modeChanged && CF.config.auto && CF.autoMv && CF.autoFen === currentFen()) {
             var wait = Math.max(60, CF.autoDue - Date.now());
-            if (CF.config.autoMode === 2) wait = Math.min(wait, 320 + Math.random() * 330);
+            if (CF.config.autoMode === 3) wait = 0;
+            else if (CF.config.autoMode === 2) wait = Math.min(wait, 320 + Math.random() * 330);
             scheduleAuto(CF.autoFen, CF.autoMv, wait);
         }
 
@@ -270,6 +366,13 @@
         CF.engineSend = fn;
         CF.engineInit = false;
         CF.engineRequested = false;
+        // A freshly attached engine must not inherit the previous engine's
+        // cached evaluation of the same position — otherwise every engine
+        // answers with the line the old one already computed.
+        CF.analyzedFen = '';
+        CF.pendingFen = '';
+        CF.busy = false;
+        CF.reanalyze = true;
         maybeAnalyze();
     };
 
@@ -291,8 +394,17 @@
 
     function initEngine() {
         cmd('uci');
-        cmd('setoption name MultiPV value 6');
+        // 3 lines are enough for the variants panel. Every extra line costs
+        // depth: on the shipped engine MultiPV 6 is 3-4 plies shallower.
+        CF.mpv = multiPv();
+        cmd('setoption name MultiPV value ' + CF.mpv);
         cmd('isready');
+    }
+
+    function multiPv() {
+        // At 2100+ only the top line is ever played, so let the engine spend
+        // the whole search on it.
+        return eliteOn() ? 1 : 3;
     }
 
     function parseInfo(line) {
@@ -646,6 +758,11 @@
         var bestCp = list[0].cp, i;
         var ev = CF.lastEval | 0;
         var cap = ev > 250 ? 70 : (ev < -150 ? 260 : 110);
+        // The losing branch above (260 cp) is exactly how a bad position turned
+        // into a lost game. Above 2100 the cap stays tight no matter what the
+        // eval says; bullet gets a tighter cap too, one dropped piece ends it.
+        if (eliteOn()) cap = 30;
+        else if (bulletOn()) cap = Math.min(cap, 35);
         var pick = list[0], pickD = Infinity;
         for (i = 0; i < list.length; i++) {
             var loss = Math.max(0, bestCp - list[i].cp);
@@ -666,10 +783,15 @@
 
     function effectiveAccuracy(feat) {
         var p = CF.config.accuracy * 0.62 + targetAccuracy() * 0.38;
-        if (CF.iprN >= 4) p -= clamp((CF.iprRating - CF.config.rating) / 12, -10, 10);
-        if (feat && feat.complexity > 0.75) p -= 4;
-        if (CF.topStreak >= 3) p -= 10;
-        if (Math.abs(CF.lastEval | 0) > 700) p -= 6;
+        // The self-handicapping feedback (IPR drift, top streak, complexity
+        // tax) is what keeps a 2100+ game from ever being finished. It stays
+        // off at that level; below 2100 the curve is untouched.
+        if (!eliteOn()) {
+            if (CF.iprN >= 4) p -= clamp((CF.iprRating - CF.config.rating) / 12, -10, 10);
+            if (feat && feat.complexity > 0.75) p -= 4;
+            if (CF.topStreak >= 3) p -= 10;
+            if (Math.abs(CF.lastEval | 0) > 700) p -= 6;
+        }
         return clamp(p, 18, 97);
     }
 
@@ -695,43 +817,109 @@
     // Live opponent rating from the page. Chess.com always puts us at the
     // bottom of the board (auto-flip for black), so the player block on the
     // other side is the opponent. Falls back to the configured level.
+    // lichess: exact number lives in the round payload; the DOM only shows
+    // <rating> inside .ruser blocks when ratings are visible at all.
+    function lichessOppRating() {
+        var rd = roundData();
+        var v = rd && rd.opponent ? (rd.opponent.rating | 0) : 0;
+        if (v >= 400 && v <= 3000) return v;
+        var rs = document.querySelectorAll('.ruser rating'), found = [], i;
+        for (i = 0; i < rs.length; i++) {
+            var w = parseEloText(rs[i].textContent);
+            if (!w) continue;
+            var blk = rs[i].closest ? rs[i].closest('.ruser') : rs[i].parentElement;
+            var rect = blk ? blk.getBoundingClientRect() : rs[i].getBoundingClientRect();
+            if (rect.width < 2 || rect.height < 2) continue;
+            found.push({ elo: w, top: rect.top });
+        }
+        if (!found.length) return 0;
+        if (found.length === 1) return found[0].elo;
+        found.sort(function (a, b) { return a.top - b.top; });
+        var board = getBoardEl();
+        var bottomTeam = board && isBlackBottom(board) ? 'b' : 'w';
+        var opp = bottomTeam === CF.myColor ? found[0] : found[found.length - 1];
+        return opp.elo;
+    }
+
     function opponentRating() {
         var turn = CF.moveCount;
         if (CF.oppElo && CF.oppEloTurn === turn) return CF.oppElo;
         if (CF.oppEloMissTurn === turn) return 0;
         var elo = 0;
         try {
-            var board = getBoardEl();
-            var nodes = document.querySelectorAll(
-                '.player-component, .cc-player-component, [data-test-element="player-component"]');
-            var found = [], i;
-            for (i = 0; i < nodes.length; i++) {
-                var el = nodes[i];
-                var r = el.querySelector(
-                    '.user-tagline-rating, .cc-user-rating, [data-test-element="user-tagline-rating"], .rating');
-                var v = parseEloText(r && r.textContent);
-                if (!v) continue;
-                var rect = el.getBoundingClientRect();
-                if (rect.width < 2 || rect.height < 2) continue;
-                found.push({ el: el, elo: v, top: rect.top });
+            if (SITE === 'lichess') {
+                elo = lichessOppRating();
+            } else {
+                var board = getBoardEl();
+                var nodes = document.querySelectorAll(
+                    '.player-component, .cc-player-component, [data-test-element="player-component"]');
+                var found = [], i;
+                for (i = 0; i < nodes.length; i++) {
+                    var el = nodes[i];
+                    var r = el.querySelector(
+                        '.user-tagline-rating, .cc-user-rating, [data-test-element="user-tagline-rating"], .rating');
+                    var v = parseEloText(r && r.textContent);
+                    if (!v) continue;
+                    var rect = el.getBoundingClientRect();
+                    if (rect.width < 2 || rect.height < 2) continue;
+                    found.push({ el: el, elo: v, top: rect.top });
+                }
+                if (found.length === 1) {
+                    elo = found[0].elo;
+                } else if (found.length >= 2) {
+                    found.sort(function (a, b) { return a.top - b.top; });
+                    var top = found[0], bottom = found[found.length - 1];
+                    var bottomTeam = isBlackBottom(board) ? 'b' : 'w';
+                    var opp = bottomTeam === CF.myColor ? top : bottom;
+                    elo = opp.elo;
+                }
+                for (i = 0; i < found.length; i++) {
+                    if (found[i].elo > CF.eloBest) CF.eloBest = found[i].elo;
+                }
             }
-            if (found.length === 1) {
-                elo = found[0].elo;
-            } else if (found.length >= 2) {
-                found.sort(function (a, b) { return a.top - b.top; });
-                var top = found[0], bottom = found[found.length - 1];
-                var bottomTeam = isBlackBottom(board) ? 'b' : 'w';
-                var opp = bottomTeam === CF.myColor ? top : bottom;
-                elo = opp.elo;
-            }
+            if (elo > CF.eloBest) CF.eloBest = elo;
         } catch (e) {}
         if (elo) {
             CF.oppElo = elo;
             CF.oppEloTurn = turn;
+            // Sticky for the whole game: one failed DOM read must not drop the
+            // strength back to the 1500 default halfway through a 2100+ game.
+            if (elo > CF.oppEloBest) CF.oppEloBest = elo;
         } else {
             CF.oppEloMissTurn = turn;
         }
         return elo;
+    }
+
+    // Bullet has no time to rebuild a lost piece, so it plays tighter than the
+    // normal mode regardless of the opponent.
+    function bulletOn() {
+        var m = CF.config.autoMode | 0;
+        return m === 2 || m === 3;
+    }
+
+    // Highest level the game is known to be at: configured rating, the best
+    // rating seen on the page (either side), current opponent block. The page
+    // read runs first: it is what fills the cached values below.
+    function playLevel() {
+        var opp = opponentRating();
+        var r = CF.config.rating | 0;
+        if (CF.oppEloBest > r) r = CF.oppEloBest;
+        if (CF.eloBest > r) r = CF.eloBest;
+        if (opp > r) r = opp;
+        return r;
+    }
+
+    function eliteOn() {
+        return playLevel() >= 2100;
+    }
+
+    // Minimum target accuracy. 98 = play the engine line; the accuracy filter
+    // still runs, but there is no line left that is worth dropping.
+    function strongFloor() {
+        if (eliteOn()) return 98;
+        if (bulletOn()) return 93;
+        return 0;
     }
 
     // Accuracy off means "play at the declared Elo", not "play the engine's
@@ -760,13 +948,17 @@
         if (!list || !list.length) return null;
         if (list.length < 2) return list[0];
         var target = CF.config.accuracyOn ? effectiveAccuracy(feat) : ratingAccuracy();
+        var floor = strongFloor();
+        if (floor > target) target = floor;
         return pickAtAccuracy(list, target);
     }
 
     function displayTarget() {
-        return CF.config.accuracyOn
+        var t = CF.config.accuracyOn
                 ? effectiveAccuracy({ complexity: CF.complexity || 0.5 })
                 : ratingAccuracy();
+        var floor = strongFloor();
+        return floor > t ? floor : t;
     }
 
     function buildDisplay(chosen, list) {
@@ -858,7 +1050,14 @@
         CF.autoSetAt = CF.analyzeAt;
         CF.autoDue = due;
         if (CF.config.auto) {
-            scheduleAuto(CF.autoFen, chosen.mv, Math.max(80, due - now));
+            var amv = chosen.mv;
+            if (CF.config.autoTakes && !isCaptureMv(amv)) {
+                // Captures only: the arrow still shows the best quiet move for
+                // the hand, while the assistant spends its turn taking.
+                var cap = pickCapture(list);
+                if (cap) amv = cap;
+            }
+            scheduleAuto(CF.autoFen, amv, Math.max(80, due - now));
         }
     };
 
@@ -915,11 +1114,19 @@
         var mode = CF.config.autoMode | 0;
         if (!CF.config.timing) {
             CF.bestDelayMs = Math.round(850 + Math.random() * 550);
-            if (mode === 2) CF.bestDelayMs = Math.round(320 + Math.random() * 330);
+            if (mode === 3) CF.bestDelayMs = 0;
+            else if (mode === 2) CF.bestDelayMs = Math.round(320 + Math.random() * 330);
             CF.moveKind = 'без тайминга';
             return;
         }
         var c = features.complexity;
+        if (mode === 3) {
+            // Мгновенно: no human pause at all — the move leaves the moment the
+            // countdown hits zero, i.e. straight after the engine answers.
+            CF.bestDelayMs = 0;
+            CF.moveKind = 'мгновенно';
+            return;
+        }
         if (mode === 2) {
             // Пуля: ordinary moves leave as soon as the engine answers; only a
             // genuinely complex position gets one short human pause.
@@ -953,11 +1160,14 @@
 
     function analyzeBudget() {
         var mode = CF.config.autoMode | 0;
-        if (mode === 2) {
-            // Bullet: a short search, just enough to pick a sound move.
+        if (mode === 2 || mode === 3) {
+            // Bullet: short search, but long enough to see the tactic that
+            // decides the game. Still well under a second per move.
             var pc = preComplexity();
-            return pc >= 0.78 ? 520 + Math.round(Math.random() * 230)
-                              : 200 + Math.round(Math.random() * 150);
+            var bb = pc >= 0.78 ? 680 + Math.round(Math.random() * 270)
+                                : 320 + Math.round(Math.random() * 160);
+            if (eliteOn()) bb += 170;
+            return bb;
         }
         if (!CF.config.timing) return CF.config.auto ? 1300 : 900;
         var c = preComplexity();
@@ -965,6 +1175,10 @@
         // Auto also gets more search on hard positions; the longer human pause
         // above covers it, so this is real depth, not a stretched timer.
         if (CF.config.auto && c >= 0.55) b = Math.min(7000, Math.round(b * (1.3 + Math.random() * 0.4)));
+        // 2100+: deeper search on top of the untouched normal budget. The
+        // pause does not grow, so the move still leaves inside the same window
+        // unless the engine is genuinely still calculating.
+        if (eliteOn()) b = Math.min(6500, Math.round(b * 1.45));
         return b;
     }
 
@@ -995,22 +1209,90 @@
         return String(FILES.indexOf(name.charAt(0)) + 1) + name.charAt(1);
     }
 
+    // Replays an event through the listeners the page registered for this
+    // target and type — capture phase down, target, bubble phase up — with an
+    // event-shaped object. chessground reads only a handful of fields
+    // (isTrusted, buttons, clientX/Y, button, ctrlKey, target, preventDefault),
+    // and a plain object can carry isTrusted: true where a real synthetic
+    // event never can. Returns false when the page has no listener for it, so
+    // the caller can fall back to dispatching a real event.
+    function callListeners(target, type, init) {
+        var reg = window.__caHook;
+        if (!reg || !target) return false;
+        // Path from the target up to the window, as the browser walks it.
+        var path = [target], n = target;
+        while (n.parentNode) { n = n.parentNode; path.push(n); }
+        if (path[path.length - 1] === document) path.push(window);
+
+        var x = init.clientX || 0, y = init.clientY || 0;
+        var stopped = false;
+        var ev = {
+            type: type, target: target, currentTarget: target,
+            isTrusted: true, bubbles: true, cancelable: true, composed: true,
+            defaultPrevented: false, timeStamp: Date.now(),
+            clientX: x, clientY: y, screenX: x, screenY: y, pageX: x, pageY: y,
+            button: 0, buttons: init.buttons || 0, detail: init.detail || 0,
+            shiftKey: false, ctrlKey: false, altKey: false, metaKey: false,
+            view: init.view || window,
+            preventDefault: function () { this.defaultPrevented = true; },
+            stopPropagation: function () { stopped = true; },
+            stopImmediatePropagation: function () { stopped = true; }
+        };
+        var any = false;
+        function fire(node, phase) {
+            if (stopped || !node) return;
+            var m = reg.get(node);
+            var fns = m && m[type];
+            if (!fns || !fns.length) return;
+            ev.currentTarget = node;
+            for (var i = 0; i < fns.length; i++) {
+                if (phase === 'capture' && !fns[i].capture) continue;
+                if (phase === 'bubble' && fns[i].capture) continue;
+                any = true;
+                if (stopped) break;
+                try { fns[i].fn.call(node, ev); } catch (e) { CF.lastErr = String(e); }
+            }
+        }
+        // capture: root down to the target's parent, then the target itself,
+        // then bubble back up — the order a real event would take.
+        for (var i = path.length - 1; i >= 1; i--) fire(path[i], 'capture');
+        fire(path[0], 'both');
+        for (var j = 1; j < path.length; j++) fire(path[j], 'bubble');
+        return any;
+    }
+
     function firePtr(win, target, type, x, y, buttons, id, pressure, contact) {
         var press = buttons ? (pressure == null ? 0.5 : pressure) : 0;
         var size = contact || 1;
+        // chessground (lichess) binds mousedown/mousemove/mouseup on the board
+        // and document; pointer events never reach it. chess.com listens to
+        // pointer input, so the type mapping is site-specific.
+        var gt = type;
+        if (SITE === 'lichess') {
+            gt = type === 'pointerdown' ? 'mousedown'
+               : type === 'pointermove' ? 'mousemove'
+               : type === 'pointerup' ? 'mouseup' : type;
+        }
         var init = {
             bubbles: true, cancelable: true, composed: true,
             clientX: x, clientY: y, screenX: x, screenY: y,
             button: 0, buttons: buttons, which: buttons ? 1 : 0,
             pointerId: id, pointerType: 'touch', isPrimary: true,
             pressure: press, width: size, height: size,
-            detail: (type === 'pointerdown' || type === 'click') ? 1 : 0, view: win
+            detail: (gt === 'mousedown' || gt === 'click') ? 1 : 0, view: win
         };
         var ev;
-        try { ev = new (win.PointerEvent || win.MouseEvent)(type, init); }
+        // lichess: the board's own handlers are called straight away, a real
+        // dispatched event would be rejected as untrusted (see callListeners).
+        if (SITE === 'lichess' && callListeners(target, gt, init)) return;
+        try {
+            ev = (SITE === 'lichess' || !win.PointerEvent)
+                ? new win.MouseEvent(gt, init)
+                : new win.PointerEvent(gt, init);
+        }
         catch (e) {
             ev = win.document.createEvent('MouseEvents');
-            ev.initMouseEvent(type, true, true, win, 1, x, y, x, y,
+            ev.initMouseEvent(gt, true, true, win, 1, x, y, x, y,
                 false, false, false, false, 0, null);
         }
         target.dispatchEvent(ev);
@@ -1019,6 +1301,12 @@
     function findPieceEl(board, name) {
         var el = board.querySelector('.piece.square-' + absSq(name));
         if (el) return el;
+        // chessground keeps the live square on the element itself
+        // (<piece cgKey="e4">), which stays correct mid-animation.
+        var keyed = board.querySelectorAll('piece');
+        for (var q = 0; q < keyed.length; q++) {
+            if (keyed[q].cgKey === name) return keyed[q];
+        }
         var g = boardGeom(board), r = squareRect(name, g);
         var ps = board.querySelectorAll('.piece, piece'), best = null, bd = 1e9;
         for (var i = 0; i < ps.length; i++) {
@@ -1030,11 +1318,35 @@
         return best;
     }
 
+    // The site draws its own selection and destination list as <square> nodes
+    // carrying the real key — the ground truth for both squares, already in
+    // screen coordinates and immune to an orientation mistake.
+    function selectedKey(board) {
+        var s = board.querySelector('square.selected');
+        if (!s) return '';
+        return s.cgKey || (s.dataset && s.dataset.key) || '';
+    }
+
+    function destNode(board, key) {
+        var ns = board.querySelectorAll('square.move-dest, square.premove-dest');
+        for (var i = 0; i < ns.length; i++) {
+            var k = ns[i].cgKey || (ns[i].dataset && ns[i].dataset.key);
+            if (k === key) return ns[i];
+        }
+        return null;
+    }
+
     function selectPromotion(board, mv) {
         var want = (mv.charAt(4) || 'q').toLowerCase();
-        var sels = ['.promotion-piece-' + want, '[data-piece="' + want + '"]',
+        var sels = [];
+        // lichess: div#promotion-choice > square > piece.<fullRole>
+        if (SITE === 'lichess') {
+            var full = { q: 'queen', r: 'rook', n: 'knight', b: 'bishop' }[want] || want;
+            sels.push('#promotion-choice square > piece.' + full);
+        }
+        sels.push('.promotion-piece-' + want, '[data-piece="' + want + '"]',
             '.promotion-piece.' + (CF.myColor === 'w' ? 'w' : 'b') + want,
-            '.promotion-piece[class*="' + want + '"]'];
+            '.promotion-piece[class*="' + want + '"]');
         for (var i = 0; i < sels.length; i++) {
             var el = board.ownerDocument.querySelector(sels[i]);
             if (el) {
@@ -1064,18 +1376,22 @@
         // Real touch contacts are finger-sized and press harder than a mouse.
         var press = 0.34 + Math.random() * 0.42;
         var contact = 8 + Math.random() * 10;
-        // Grab not exactly in the center; the landing spot is not the exact
-        // center either. The old 0.38-0.62 box repeated the same two spots.
-        var sx = a.x + a.s * (0.30 + Math.random() * 0.40);
-        var sy = a.y + a.s * (0.30 + Math.random() * 0.40);
+        var origKey = mv.slice(0, 2), destKey = mv.slice(2, 4);
+        // The grab point comes from the piece's own rect, so a flipped
+        // orientation guess can no longer aim at the mirrored square.
+        var pr = piece.getBoundingClientRect();
+        var sx = pr.width > 2 ? pr.left + pr.width * (0.32 + Math.random() * 0.36)
+                              : a.x + a.s * (0.30 + Math.random() * 0.40);
+        var sy = pr.height > 2 ? pr.top + pr.height * (0.32 + Math.random() * 0.36)
+                               : a.y + a.s * (0.30 + Math.random() * 0.40);
         var tx = b.x + b.s * (0.33 + Math.random() * 0.34);
         var ty = b.y + b.s * (0.33 + Math.random() * 0.34);
+        // Trajectory constants: rebuilt in go() once the real landing square
+        // is known, because everything below depends on it.
         var dx = tx - sx, dy = ty - sy;
         var dist = Math.max(1, Math.hypot(dx, dy));
-        var bullet = CF.config.autoMode === 2;
+        var bullet = bulletOn();
         var nx = -dy / dist, ny = dx / dist;
-        // Arc: one smooth bow, sometimes an S-curve. Both control points use
-        // the same normal, so the path never zigzags.
         var bow = (0.08 + Math.random() * 0.14) * dist;
         if (Math.random() < 0.5) bow = -bow;
         var sCurve = Math.random() < 0.32;
@@ -1106,6 +1422,74 @@
                 y: u * u * u * sy + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * ty
             };
         }
+        // Move attempt 1: the click trail. With pref.moveEvent = Click the site
+        // turns dragging off entirely (draggable.enabled = false), so the drag
+        // trail below never starts there — but two mousedowns always move a
+        // piece: the first selects it, the second on the dest square runs
+        // selectSquare -> userMove. It is tried first because a drag attempt
+        // leaves the piece selected, which would make the click trail unselect
+        // it instead of moving it.
+        var fenBefore = currentFen();
+
+        function go() {
+            // Landing square straight from the site's own highlight node: it
+            // carries the real key, so an orientation mistake can no longer
+            // move the press next door. Falls back to the computed square when
+            // the destination list is not drawn.
+            var dn = destNode(board, destKey);
+            if (dn) {
+                var dr = dn.getBoundingClientRect();
+                if (dr.width > 2) {
+                    tx = dr.left + dr.width * (0.34 + Math.random() * 0.32);
+                    ty = dr.top + dr.height * (0.34 + Math.random() * 0.32);
+                }
+            }
+            dx = tx - sx; dy = ty - sy;
+            dist = Math.max(1, Math.hypot(dx, dy));
+            nx = -dy / dist; ny = dx / dist;
+            bow = (0.08 + Math.random() * 0.14) * dist;
+            if (Math.random() < 0.5) bow = -bow;
+            c1x = sx + dx * (0.24 + Math.random() * 0.10) + nx * bow;
+            c1y = sy + dy * (0.24 + Math.random() * 0.10) + ny * bow;
+            c2x = sx + dx * (0.66 + Math.random() * 0.10) + nx * bow * (sCurve ? -0.75 : 0.55);
+            c2y = sy + dy * (0.66 + Math.random() * 0.10) + ny * bow * (sCurve ? -0.75 : 0.55);
+            steps = bullet
+                ? Math.round(clamp(6 + dist / a.s * 4 + Math.random() * 4, 6, 13))
+                : Math.round(clamp(10 + dist / a.s * 7 + Math.random() * 9, 11, 38));
+            dur = bullet
+                ? clamp(70 + dist / a.s * 45 + Math.random() * 60, 75, 190)
+                : clamp(240 + dist / a.s * 105 + Math.random() * 260, 260, 980);
+            pauseAt = Math.random() < (bullet ? 0.08 : 0.22)
+                ? Math.round(steps * (0.25 + Math.random() * 0.4)) : -1;
+            pauseMs = bullet ? 15 + Math.random() * 25 : 45 + Math.random() * 90;
+
+            // Second mousedown on the destination square: chessground turns it
+            // into selectSquare -> userMove. Dispatch on the board itself, an
+            // overlay above the square would swallow a node-level event.
+            firePtr(win, board, 'pointerdown', tx, ty, 1, id + 1, press, contact);
+            win.setTimeout(function () {
+                firePtr(win, doc, 'pointerup', tx, ty, 0, id + 1, 0, contact);
+                if (mv.length > 4) win.setTimeout(function () { selectPromotion(board, mv); }, 120 + Math.random() * 140);
+                win.setTimeout(function () {
+                    if (currentFen() !== fenBefore) return; // the click landed
+                    startTrail();
+                }, 300 + Math.random() * 220);
+            }, 40 + Math.random() * 70);
+        }
+
+        // Pressing an already selected piece unselects it whenever dragging is
+        // off (move by click), which ate the second press and left the move
+        // hanging while the site clearly showed the press. Skip it then.
+        if (selectedKey(board) === origKey) go();
+        else {
+            firePtr(win, piece, 'pointerdown', sx, sy, 1, id, press, contact);
+            win.setTimeout(go, 45 + Math.random() * 70);
+        }
+        return true;
+
+        // Move attempt 2: the human drag trail, used when the click did not
+        // change the position (Drag / ClickOrDrag preferences, click swallowed).
+        function startTrail() {
         var i = 0;
         firePtr(win, piece, 'pointerdown', sx, sy, 1, id, press, contact);
         function step() {
@@ -1161,11 +1545,60 @@
             if (mv.length > 4) win.setTimeout(function () { selectPromotion(board, mv); }, 140 + Math.random() * 120);
         }
         win.setTimeout(step, bullet ? 12 + Math.random() * 18 : 26 + Math.random() * 70);
-        return true;
+        }
+    }
+
+    // Captures only mode: a move counts as a take when the landing square
+    // holds an enemy piece, or when a pawn steps onto the en-passant square.
+    function isCaptureMv(mv) {
+        if (!CF.board || !mv || mv.length < 4) return false;
+        var t = CF.board[sqIndex(mv.slice(2, 4))];
+        if (t && t.c !== CF.side) return true;
+        var f = CF.board[sqIndex(mv.slice(0, 2))];
+        return !!(f && f.p === 'p' && CF.ep && CF.ep === mv.slice(2, 4));
+    }
+
+    var CAPTURE_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+    // The plan may name a position one step behind the live board; only judge
+    // the move when the board is the position it was planned for.
+    function isCaptureMvFor(fen, mv) {
+        if (fen !== currentFen()) return true;
+        return isCaptureMv(mv);
+    }
+
+    // The move the assistant plays in captures-only mode: the best analysed
+    // line that takes something, otherwise the heaviest piece that can be
+    // taken right now. null = nothing to take, the hand plays on.
+    function pickCapture(list) {
+        var i, mv;
+        if (list) {
+            for (i = 0; i < list.length; i++) {
+                mv = list[i] && list[i].mv;
+                if (mv && isCaptureMv(mv)) return mv;
+            }
+        }
+        var best = null, bestVal = -1;
+        var all = legalMoves();
+        for (i = 0; i < all.length; i++) {
+            mv = all[i];
+            if (typeof mv === 'object') mv = mv.mv;
+            if (!mv || !isCaptureMv(mv)) continue;
+            var victim = CF.board[sqIndex(mv.slice(2, 4))];
+            var v = victim ? (CAPTURE_VALUE[victim.p] || 0) : 1; // en passant pawn
+            if (v > bestVal) { bestVal = v; best = mv; }
+        }
+        return best;
     }
 
     function scheduleAuto(fen, mv, delay) {
         cancelAuto();
+        if (CF.config.autoTakes && !isCaptureMvFor(fen, mv)) {
+            // Nothing to take in this position: stand down for it instead of
+            // dragging a quiet move the hand is meant to play.
+            CF.autoQuiet = fen;
+            return;
+        }
         CF.autoFen = fen;
         CF.autoMv = mv;
         CF.autoSetAt = Date.now();
@@ -1179,6 +1612,7 @@
     function armAuto() {
         if (!CF.config.auto || !CF.board || CF.side !== CF.myColor) return;
         var fen = currentFen();
+        if (CF.autoQuiet === fen) return; // nothing to take here
         if (CF.autoMv && CF.autoFen === fen) {
             scheduleAuto(fen, CF.autoMv, Math.max(60, CF.autoDue - Date.now()));
             return;
@@ -1203,7 +1637,15 @@
         }
         if (CF.side !== CF.myColor || CF.autoBusy) return;
 
-        var bullet = CF.config.autoMode === 2;
+        // Captures only: a quiet plan is dropped and the position is marked
+        // as stood-down, so the watchdog does not re-search it forever.
+        if (CF.config.autoTakes && !isCaptureMv(CF.autoMv)) {
+            CF.autoQuiet = CF.autoFen;
+            cancelAuto();
+            return;
+        }
+
+        var bullet = bulletOn();
         // Reaction before the hand starts moving. Jittered independently of
         // the engine result, so pointerdown does not land 0 ms after bestmove.
         var pre = 15 + Math.random() * (bullet ? 70 : 160);
@@ -1233,7 +1675,8 @@
                     CF.autoTimer = setTimeout(runAuto, 180 + CF.autoTries * 90);
                 } else {
                     CF.autoTries = 0;
-                    status('Авто: ход не принят');
+                    // dragMove never even dispatched: no board, no piece element.
+                    status('Авто: фигура не найдена');
                 }
             }
         }, pre);
@@ -1254,6 +1697,19 @@
             CF.reanalyze = false;
             CF.pendingFen = '';
             CF.analyzedFen = '';
+            maybeAnalyze();
+            return;
+        }
+
+        // Dead end: the position is marked analysed but no move was armed. A
+        // result can be dropped by a guard (the board changed under the search,
+        // the answer arrived too late), or the schedule step can simply never
+        // run. Without this the app waits forever for a move that will not come.
+        if (!CF.busy && !CF.autoMv && !CF.autoTimer && !CF.autoBusy
+                && CF.analyzedFen === fen && CF.autoQuiet !== fen
+                && now - (CF.analyzeAt || 0) > 1500) {
+            CF.analyzedFen = '';
+            CF.pendingFen = '';
             maybeAnalyze();
             return;
         }
@@ -1313,10 +1769,11 @@
         return {
             our: !!(CF.board && CF.side === CF.myColor && !CF.proctor),
             auto: !!CF.config.auto,
-            delaySec: Math.max(1, Math.ceil(left / 1000)),
+            delaySec: Math.max(0, Math.ceil(left / 1000)),
             kind: CF.moveKind || '',
             complexity: CF.complexity || 0,
             thinking: !!CF.busy,
+            stealth: !!CF.stealth,
             status: CF.proctor ? 'Турнир: assist off' : (CF.status || ''),
             proctor: !!CF.proctor,
             ipr: CF.iprRating || 0,
@@ -1324,7 +1781,7 @@
             weakLeft: Math.max(0, (CF.blunderQuota || 0) - (CF.blundersUsed || 0)),
             weakTotal: CF.blunderQuota || 0,
             awaySec: Math.round((CF.awayMs || 0) / 1000),
-            awayCount: CF.awayCount || 0
+            awayCount: CF.awayCount || 0,
         };
     };
 
@@ -1349,15 +1806,24 @@
         var preC = preComplexity();
         var preDelay = humanDelay(preC);
         if (CF.config.auto && preC >= 0.55) preDelay *= 1.6 + Math.random() * 0.4;
-        if (CF.config.autoMode === 2) {
+        if (CF.config.autoMode === 3) {
+            preDelay = 0;
+        } else if (CF.config.autoMode === 2) {
             preDelay = (preC >= 0.78 || CF.lastMate)
                 ? 1000 + Math.random() * 200
                 : 320 + Math.random() * 330;
         }
         CF.autoDue = CF.analyzeAt + preDelay;
         cmd('stop');
+        // MultiPV is a search option, so it may only change between searches.
+        // The stop above is already queued, the engine parses commands in order.
+        var wantMpv = multiPv();
+        if (CF.mpv && wantMpv !== CF.mpv) {
+            CF.mpv = wantMpv;
+            cmd('setoption name MultiPV value ' + wantMpv);
+        }
         cmd('position fen ' + fen);
-        cmd('go movetime ' + CF.lastThinkMs);
+        cmd('go movetime ' + Math.round(CF.lastThinkMs));
         status('Думаю...');
     }
 
@@ -1438,18 +1904,33 @@
         var u = '';
         try { u = (location.href || '').toLowerCase(); } catch (e) {}
         if (/proctor|fair-play|titled-tuesday|\/tournaments?\//.test(u)) return true;
+        // lichess tags tournament rounds on <body data-tournament-id="...">
+        // and again inside the round payload.
+        try {
+            if (document.body && document.body.hasAttribute('data-tournament-id')) return true;
+        } catch (e) {}
+        var rd = roundData();
+        if (rd && (rd.tournament || rd.swiss)) return true;
         return !!document.querySelector('[class*="proctor"],[data-cy*="proctor"],[class*="fair-play"]');
     }
 
     function inGame(board) {
         // Bot training and coach/lesson pages use the same wc-chess-board as live games.
         // URL blacklists were the reason hints were silent there — only require pieces.
-        return !!(board && board.querySelectorAll('.piece, piece').length >= 4);
+        // Three, not four: a K+Q or K+R ending is down to three pieces and the
+        // assist must keep working there.
+        return !!(board && board.querySelectorAll('.piece, piece').length >= 3);
     }
 
     function isBotGame(board) {
         var url = '';
         try { url = (board.ownerDocument && board.ownerDocument.URL) || location.href; } catch (e) {}
+        // lichess bot games carry the AI level on the opponent player object;
+        // the color is not fixed to white there.
+        if (SITE === 'lichess') {
+            var rd = roundData();
+            if (rd && rd.opponent && rd.opponent.ai) return true;
+        }
         // In computer/bot games Jack always plays white. The player rows carry no
         // reliable "You" marker there, so never let DOM guessing flip the team.
         return /\/play\/(computer|bot)(?:\/|\?|$)/i.test(url);
@@ -1495,6 +1976,14 @@
     //   3) own avatar URL from the header, matched against a player row avatar
     // Returns {color:'w'|'b', score:N} or null. Higher score = safer to lock.
     function detectTeamFromDom(board) {
+        // lichess: the round payload states the color we play outright; no DOM
+        // guessing needed (and the ruser blocks carry no "You" marker anyway).
+        if (SITE === 'lichess') {
+            var rd = roundData();
+            if (rd && rd.player && rd.player.color) {
+                return { color: rd.player.color, score: 10 };
+            }
+        }
         var d = board.ownerDocument || document;
 
         function normUrl(u) {
@@ -1637,6 +2126,20 @@
         var found = 0, raw = [], maxPct = 0, minV = 0;
 
         pieces.forEach(function (p) {
+            // chessground: <piece cgKey="e4" cgPiece="white pawn"> — the key is
+            // updated immediately, while transform still animates, so read it
+            // first on sites that carry it.
+            if (p.cgKey && p.cgPiece && typeof p.cgKey === 'string') {
+                var kp = String(p.cgPiece).split(' ');
+                var kc = kp[0] === 'white' ? 'w' : (kp[0] === 'black' ? 'b' : null);
+                var kr = PIECE[kp[1]];
+                if (kc && kr && /^[a-h][1-8]$/.test(p.cgKey)) {
+                    b[sqIndex(p.cgKey)] = { c: kc, p: kr };
+                    found++;
+                    return;
+                }
+            }
+
             var cls = p.className || '';
             if (typeof cls !== 'string') cls = cls.baseVal || '';
 
@@ -1924,7 +2427,7 @@
     // Pulled by the host on a timer. No DOM node, no console channel, no bridge
     // object visible to the page.
     CF.getHintState = function () {
-        if (CF.proctor) return null;
+        if (CF.proctor || CF.stealth) return null;
         if (!CF.enabled || !CF.hint || !CF.marker || !CF.display.length) return null;
         var board = getBoardEl();
         if (!board) return null;
@@ -1935,7 +2438,8 @@
             arrows.push({
                 from: squareRect(d.mv.slice(0, 2), g),
                 to: squareRect(d.mv.slice(2, 4), g),
-                label: (d.acc != null ? String(d.acc) + '%' : ''),
+                mv: d.mv.slice(0, 4),
+                label: (CF.config.accuracyOn && d.acc != null) ? String(d.acc) + '%' : '',
                 main: !!d.main
             });
         }
@@ -1965,10 +2469,22 @@
     // ---------- loop ----------
 
     function scan() {
-        var board = getBoardEl();
+        // A lobby preview uses a normal board element. During chess.com auto
+        // queue it must not be analysed or played as if it were a live game.
+        var blockedQueueBoard = SITE === 'chesscom' && CF.config.autoQueue &&
+            (!chessQueueGame() || chessQueueFinished());
+        var gamePath = SITE === 'chesscom' && chessQueueGame() ? location.pathname : '';
+        if (SITE === 'chesscom' && CF.config.autoQueue && CF.queueGamePath !== gamePath) {
+            CF.queueGamePath = gamePath;
+            CF.board = null; CF.stableBoard = null; CF.teamLocked = false;
+            CF.pendingFen = ''; CF.analyzedFen = ''; CF.busy = false;
+            CF.hint = null; clearHint(); cancelAuto();
+        }
+        var board = blockedQueueBoard ? null : getBoardEl();
         if (!board) {
             if (CF.board) {
                 CF.board = null;
+                CF.stableBoard = null;
                 clearHint();
                 CF.hint = null;
                 status('Нет игры');
@@ -2012,6 +2528,8 @@
             CF.iprRating = 0;
             CF.topStreak = 0;
             CF.oppElo = 0;
+            CF.oppEloBest = 0;
+            CF.eloBest = 0;
             CF.oppEloTurn = -1;
             CF.oppEloMissTurn = -1;
             CF.awayMs = 0;
@@ -2022,7 +2540,9 @@
         }
 
         var dom = CF.teamLocked ? null : detectTeamFromDom(board);
-        if (!CF.manualTeam && isBotGame(board)) {
+        // chess.com bot games always put us on white. On lichess the AI game
+        // color comes from the round payload, so never force it there.
+        if (!CF.manualTeam && isBotGame(board) && SITE === 'chesscom') {
             CF.myColor = 'w';
             CF.teamLocked = true;
             dom = null;
@@ -2050,6 +2570,17 @@
             CF.ep = '-';
             // Corrected on the first detected move; start position is white to move.
             CF.side = 'w';
+            // lichess payload carries the live FEN: exact side, castling rights
+            // and ep square for a page opened mid-game.
+            if (SITE === 'lichess') {
+                var rd0 = roundData();
+                var sf = rd0 && rd0.game && rd0.game.fen ? String(rd0.game.fen).split(' ') : null;
+                if (sf && sf.length >= 4) {
+                    CF.side = sf[1] === 'b' ? 'b' : 'w';
+                    if (sf[2] && /^[KQkq]+$/.test(sf[2])) CF.castling = sf[2];
+                    if (sf[3]) CF.ep = sf[3];
+                }
+            }
             status('Игра найдена');
             if (CF.side === CF.myColor) {
                 CF.autoFen = currentFen();
@@ -2069,9 +2600,24 @@
             // Keep auto alive even when the board itself did not move: engine
             // may have attached late, the timer may have been dropped, or a
             // drag may have failed without changing the position.
+            CF.stableBoard = null;
             autoWatchdog();
             return;
         }
+
+        // chess.com animates a move over several frames: for a moment the piece
+        // has left its origin square but has not arrived yet. Applying that
+        // frame would store a board with a missing piece, so the side-to-move
+        // would flip from a half-moved position, the engine would be asked for
+        // a move out of a position that does not exist, and both the hint and
+        // the auto move would die for the rest of the game. Only a board that
+        // reads the same twice in a row is real.
+        if (!CF.stableBoard || !sameBoard(nb, CF.stableBoard)) {
+            CF.stableBoard = nb;
+            autoWatchdog();
+            return;
+        }
+        CF.stableBoard = null;
 
         // Recompute side-to-move from the actual color that played — never from
         // a running toggle or chess.com's DOM classes, both of which drift.
@@ -2109,13 +2655,444 @@
     // Exposed for the DEV console dump.
     CF.detectTeam = detectTeamFromDom;
 
+    // ---------- recorded steps ----------
+    // The loop replays whatever the recorder wrote into localStorage:
+    // step 0 is the opening pair of presses, step 1 the "play on" press
+    // after a round. Only the reading side lives here.
+    var REC_KEY = 'caRec';
+    function recLoad() {
+        try {
+            var raw = localStorage.getItem(REC_KEY);
+            if (raw) {
+                var o = JSON.parse(raw);
+                if (o && o.steps instanceof Array) {
+                    return {
+                        steps: o.steps,
+                        step: o.step | 0,
+                        cnt: Math.max(0, Math.min(2, o.cnt | 0)),
+                        last: typeof o.last === 'string' ? o.last : ''
+                    };
+                }
+            }
+        } catch (e) {}
+        return { steps: [], step: 0, cnt: 0, last: '' };
+    }
+    CF.rec = recLoad();
+
+    // ---------- auto game queue (lichess) ----------
+    // One checkbox spins the whole loop: open the lobby, click the clock
+    // cell in the quick pairing grid, wait in the pool for a pairing, play
+    // the game out, then start the next one. Every step is a click on the
+    // site's own DOM (selectors below), never a socket call, so it behaves
+    // exactly like a hand pressing the buttons.
+    var QUEUE_TCS = [
+        // All four exist in lila's PoolList; the key is the cell's clock text.
+        { key: '1+0' },
+        { key: '3+0' },
+        { key: '10+0' },
+        { key: '15+10' }
+    ];
+    CF.queueStep = '';
+    CF.queueAt = 0;
+    CF.queueSince = 0;
+    CF.queueTries = 0;
+    CF.queueTabTries = 0;
+    // Replay state for a recorded pair of steps.
+    CF.qSt = '';
+    CF.qSub = 0;
+    CF.qSince = 0;
+    CF.qRet = 0;
+
+    function clickEl(el) {
+        if (!el) return false;
+        var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        var x = r ? r.left + r.width / 2 : 0;
+        var y = r ? r.top + r.height / 2 : 0;
+        // firePtr marks its input synthetic; the recorder skips it.
+        firePtr(window, el, 'click', x, y, 0, 1);
+        return true;
+    }
+    // Exposed so the queue can be driven and inspected from the console.
+    CF.queueClick = clickEl;
+
+    function queueTc() {
+        var i = CF.config.queueTc | 0;
+        return QUEUE_TCS[i] || QUEUE_TCS[0];
+    }
+
+    // Press one recorded selector. A pool cell we already sit in would
+    // toggle us out of the queue, so that one is skipped, not pressed.
+    function queuePress(sel) {
+        var el = null;
+        try { el = document.querySelector(sel); } catch (e) {}
+        if (!el) {
+            status('Авто-партии: кнопка не найдена');
+            return false;
+        }
+        var cls = el.className ? String(el.className) : '';
+        if (cls.indexOf('lpool') >= 0 && cls.indexOf('active') >= 0) return true;
+        clickEl(el);
+        return true;
+    }
+
+    // Replay of Jack's recording: step 0 (the opening presses) on the
+    // lobby, step 1 (the "play on" press) once the round is played out,
+    // then around again. Everything else is waiting.
+    function queueReplay(s0, s1, now, onGame, finished, d) {
+        // Live round: hands off, the mover is playing it.
+        if (onGame && !finished) {
+            CF.qSt = 'play';
+            CF.qSub = 0;
+            CF.queueAt = now + 2000;
+            return;
+        }
+        // Round played out: the recorded continuation, then home.
+        if (finished) {
+            if (CF.qSt !== 'act1') {
+                CF.qSt = 'act1';
+                CF.qSub = 0;
+                CF.qSince = now;
+                CF.qRet = 0;
+                status('Авто-партии: новая партия');
+                CF.queueAt = now + 1500 + Math.random() * 2500;
+                return;
+            }
+            if (s1 && CF.qSub < s1.length) {
+                queuePress(s1[CF.qSub]);
+                CF.qSub++;
+                status('Авто-партии: продолжаем ' + CF.qSub + '/' + s1.length);
+                CF.queueAt = now + 700 + Math.random() * 900;
+                return;
+            }
+            // Everything pressed: wait for the page to leave this round.
+            // Stuck too long means a click did not land — press again.
+            if (now - CF.qSince > 90000) {
+                if (CF.qRet < 3 && s1) {
+                    CF.qRet++;
+                    CF.qSub = 0;
+                    CF.queueAt = now;
+                    return;
+                }
+                CF.qSince = now;
+                CF.qRet = 0;
+            }
+            CF.queueAt = now + 2000;
+            return;
+        }
+        // Somewhere else entirely: back to the lobby.
+        if (location.pathname !== '/') {
+            status('Авто-партии: лобби');
+            try { location.href = '/'; } catch (e) {}
+            CF.queueAt = now + 4000;
+            return;
+        }
+        // Lobby: the recorded opening presses, once per visit.
+        if (CF.qSt !== 'act0') {
+            CF.qSt = 'act0';
+            CF.qSub = 0;
+            CF.qSince = now;
+            CF.qRet = 0;
+            status('Авто-партии: лобби');
+            CF.queueAt = now + 500 + Math.random() * 600;
+            return;
+        }
+        if (CF.qSub < s0.length) {
+            queuePress(s0[CF.qSub]);
+            CF.qSub++;
+            status('Авто-партии: лобби ' + CF.qSub + '/' + s0.length);
+            CF.queueAt = now + 700 + Math.random() * 900;
+            return;
+        }
+        // Pressed everything: wait for the pairing. Sitting outside a pool
+        // for too long means a press did not land — run the opening again.
+        var inPool = !!d.querySelector('div.lpool.active');
+        if (!inPool && now - CF.qSince > 120000) {
+            CF.qSt = 'act0';
+            CF.qSub = 0;
+            CF.qSince = now;
+            CF.queueAt = now;
+            return;
+        }
+        CF.queueAt = now + 2000;
+    }
+
+    // The queue only ever works on a clean homepage: that is where the
+    // quick pairing grid lives.
+    function queueHome() {
+        if (location.pathname === '/' && !location.search && !location.hash) return false;
+        var now = Date.now();
+        CF.queueStep = 'home';
+        CF.queueSince = now;
+        CF.queueAt = now + 5000;
+        status('Авто-партии: лобби');
+        try { location.href = '/'; } catch (e) {}
+        return true;
+    }
+
+    // Chess.com queue: acts only on the online lobby and completed live games.
+    // Do not guess another time control or repeatedly click a pending seek.
+    function chessQueueVisible(el) {
+        if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+        var r = el.getBoundingClientRect();
+        var style = window.getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+    }
+    function chessQueueFind(root, selector, matcher) {
+        var items = root.querySelectorAll(selector);
+        for (var i = 0; i < items.length; i++) {
+            var el = items[i];
+            if (chessQueueVisible(el) && (!matcher || matcher(el))) return el;
+        }
+        return null;
+    }
+    function chessQueueGame() {
+        return /^\/(?:game\/(?:live\/)?|live\/game\/)\d+(?:\/|$)/i.test(location.pathname);
+    }
+    function chessQueueFinished() {
+        return !!chessQueueFind(document,
+            '.game-over-modal-content, .game-over-modal-component, .live-game-buttons-game-over, .player-game-over-component, [data-cy="game-over-modal"], [data-test-element="game-over-modal"]');
+    }
+    function chessQueueLabel(el) {
+        return String(el.textContent || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    }
+    function chessQueueMatches(text, key) {
+        text = String(text).replace(/\s/g, '').toLowerCase();
+        var p = key.split('+'), n = p[0], inc = p[1];
+        // The selected 10+0 is typically shown as "10 min (Rapid)".
+        if (new RegExp('(?:^|[^0-9])' + n + '(?:\\+|\\|)' + inc + '(?:[^0-9]|$)').test(text)) return true;
+        return inc === '0' && new RegExp('^' + n + '(?:min|мин|минута|минут|м)(?:[^0-9]|$)').test(text);
+    }
+    function chessQueueTick(now) {
+        if (CF.config.proctorGuard && isProctorPage()) {
+            status('Авто-партии: недоступно в турнире'); CF.queueAt = now + 5000; return;
+        }
+        if (chessQueueGame()) {
+            if (!chessQueueFinished()) {
+                CF.queueStep = 'play'; CF.queueAt = now + 1200; return;
+            }
+            cancelAuto();
+            if (CF.queueStep !== 'end') {
+                CF.queueStep = 'end'; CF.queueAt = now + 2500;
+                status('Авто-партии: партия окончена'); return;
+            }
+            // A navigation after a confirmed result, never in an active game.
+            CF.queueAt = now + 8000;
+            location.href = 'https://www.chess.com/play/online'; return;
+        }
+        var path = location.pathname;
+        if (path === '/' || /^\/play\/?$/.test(path)) {
+            CF.queueStep = 'home'; CF.queueAt = now + 8000;
+            status('Авто-партии: открываем лобби');
+            location.href = 'https://www.chess.com/play/online'; return;
+        }
+        if (!/^\/play\/online\/?$/.test(path)) {
+            status('Авто-партии: откройте главную или онлайн-лобби');
+            CF.queueAt = now + 5000; return;
+        }
+        var seeking = chessQueueFind(document, '.seek-panel-indicator-seek:not(.seek-panel-indicator-hidden), .seek-panel-indicator-cancel');
+        if (seeking) {
+            CF.queueStep = 'seeking'; CF.queueAt = now + 2000;
+            status('Авто-партии: ждём соперника'); return;
+        }
+        // Never double-submit while a slow server is processing a seek.
+        if (CF.queueStep === 'submitted' && now - CF.queueSince < 30000) {
+            CF.queueAt = now + 1500; return;
+        }
+        if (CF.queueStep === 'seeking') {
+            CF.queueStep = ''; CF.queueAt = now + 5000;
+            status('Авто-партии: поиск прерван, повтор'); return;
+        }
+        var root = chessQueueFind(document, '.new-game-component');
+        var chooser = root && chessQueueFind(root, '.time-selector-next-component > button, .time-selector-next-component button');
+        var start = root && chessQueueFind(root, '.new-game-primary button', function (el) {
+            return /^(start game|начать партию|начать игру|играть)$/i.test(chessQueueLabel(el));
+        });
+        if (!root || !chooser || !start) {
+            status('Авто-партии: элементы лобби не найдены'); CF.queueAt = now + 5000; return;
+        }
+        var key = queueTc().key;
+        if (!chessQueueMatches(chessQueueLabel(chooser), key)) {
+            var options = root.querySelectorAll('.time-selector-next-component button, .time-selector-next-component [role="button"]');
+            var option = null;
+            for (var i = 0; i < options.length; i++) {
+                if (options[i] !== chooser && chessQueueVisible(options[i]) && chessQueueMatches(chessQueueLabel(options[i]), key)) {
+                    option = options[i]; break;
+                }
+            }
+            if (option) {
+                clickEl(option); CF.queueStep = 'selected'; CF.queueAt = now + 1200;
+                status('Авто-партии: выбран ' + key); return;
+            }
+            if (CF.queueStep !== 'choose') {
+                clickEl(chooser); CF.queueStep = 'choose'; CF.queueSince = now;
+                CF.queueAt = now + 1500; return;
+            }
+            // Don't silently play a different clock; allow the UI to load.
+            if (now - CF.queueSince > 12000) CF.queueStep = '';
+            status('Авто-партии: таймконтроль ' + key + ' не найден');
+            CF.queueAt = now + 2000; return;
+        }
+        clickEl(start); CF.queueStep = 'submitted'; CF.queueSince = now;
+        CF.queueAt = now + 1500; status('Авто-партии: поиск соперника');
+    }
+
+    function queueTick() {
+        if (!CF.enabled || CF.proctor || !CF.config.autoQueue) {
+            if (CF.queueStep) {
+                CF.queueStep = '';
+                CF.queueAt = 0;
+            }
+            CF.qSt = '';
+            CF.qSub = 0;
+            CF.qSince = 0;
+            CF.qRet = 0;
+            return;
+        }
+        var now = Date.now();
+        if (CF.queueAt && now < CF.queueAt) return;
+        if (SITE === 'chesscom') { chessQueueTick(now); return; }
+
+        var d = document;
+        var onGame = /\/game\//.test(location.pathname);
+        var finished = onGame && !!d.querySelector('.follow-up');
+
+        // A recording beats the built-in pattern: replay it instead.
+        var steps = (CF.rec && CF.rec.steps) || [];
+        var s0 = steps[0] && steps[0].length ? steps[0] : null;
+        var s1 = steps[1] && steps[1].length ? steps[1] : null;
+        if (s0) {
+            queueReplay(s0, s1, now, onGame, finished, d);
+            return;
+        }
+
+        // Live game: hands off, the mover is playing it.
+        if (onGame && !finished) {
+            if (CF.queueStep !== 'play') {
+                CF.queueStep = 'play';
+                CF.queueTries = 0;
+            }
+            CF.queueAt = now + 2000;
+            return;
+        }
+
+        // Game over: breathe for a moment, then back to the lobby.
+        if (finished) {
+            if (CF.queueStep !== 'end') {
+                CF.queueStep = 'end';
+                CF.queueAt = now + 1500 + Math.random() * 2500;
+                status('Авто-партии: новая партия');
+                return;
+            }
+            queueHome();
+            return;
+        }
+
+        // A board in play is a game even when the URL says otherwise.
+        if (CF.board && inGame(CF.board)) {
+            CF.queueAt = now + 1500;
+            return;
+        }
+
+        if (queueHome()) return;
+
+        var cells = d.querySelectorAll('div.lpool[data-id]');
+        if (!cells.length) {
+            // The quick pairing tab is not the one on screen. It is the
+            // first tab of the strip; the rest is lobby/correspondence.
+            if (CF.queueStep !== 'tab') {
+                CF.queueStep = 'tab';
+                CF.queueSince = now;
+                CF.queueAt = now + 500 + Math.random() * 500;
+                return;
+            }
+            if (now - CF.queueSince < 500) { CF.queueAt = now + 300; return; }
+            var tabs = d.querySelectorAll('div.tabs-horiz button[role="tab"]');
+            if (!tabs.length) { CF.queueAt = now + 800; return; }
+            clickEl(tabs[0]);
+            CF.queueTabTries = (CF.queueTabTries | 0) + 1;
+            if (CF.queueTabTries >= 6) {
+                // No quick pairing grid anywhere — bots have no pools tab.
+                CF.queueTabTries = 0;
+                CF.queueStep = '';
+                CF.queueAt = now + 60000;
+                status('Авто-партии: пулы не найдены');
+                return;
+            }
+            CF.queueStep = '';
+            CF.queueAt = now + 900 + Math.random() * 700;
+            return;
+        }
+        CF.queueTabTries = 0;
+
+        // The cell for the chosen clock, first cell as the fallback.
+        var tc = queueTc(), cell = null, i, clock;
+        for (i = 0; i < cells.length; i++) {
+            clock = cells[i].querySelector('.clock');
+            if (clock && String(clock.textContent || '').replace(/\s+/g, '') === tc.key) {
+                cell = cells[i];
+                break;
+            }
+        }
+        if (!cell) {
+            status('Авто-партии: выбранный таймконтроль не найден');
+            CF.queueAt = now + 5000; return;
+        }
+
+        // In the pool: the site keeps us in the waiting room until a
+        // pairing comes — there is nothing to press there.
+        if (cell.className.indexOf('active') >= 0) {
+            if (CF.queueStep !== 'wait') {
+                CF.queueStep = 'wait';
+                CF.queueSince = now;
+                CF.queueTries = 0;
+                status('Авто-партии: ждём соперника');
+            }
+            // Dropped out of the pool without a game: join it again.
+            if (now - CF.queueSince > 180000) {
+                CF.queueStep = '';
+                CF.queueAt = 0;
+                return;
+            }
+            CF.queueAt = now + 2000;
+            return;
+        }
+
+        if (CF.queueStep === 'poolWait') {
+            // Clicked, but the site has not marked the cell active yet.
+            if (now - CF.queueSince < 6000) { CF.queueAt = now + 700; return; }
+            CF.queueTries++;
+            if (CF.queueTries >= 4) {
+                CF.queueTries = 0;
+                CF.queueStep = '';
+                CF.queueAt = now + 30000;
+                status('Авто-партии: пул не принялся');
+                return;
+            }
+            CF.queueStep = '';
+            CF.queueAt = 0;
+            return;
+        }
+        if (CF.queueStep !== 'pool') {
+            CF.queueStep = 'pool';
+            CF.queueSince = now;
+            CF.queueAt = now + 400 + Math.random() * 500;
+            return;
+        }
+        if (now - CF.queueSince < 400) { CF.queueAt = now + 300; return; }
+        clickEl(cell);
+        CF.queueStep = 'poolWait';
+        CF.queueSince = now;
+        CF.queueAt = now + 1500 + Math.random() * 700;
+    }
+
     // Deliberately no document-wide MutationObserver: chess.com mutates styles and
     // classes constantly. A plain poll keeps the renderer responsive on weak phones.
     // Bullet polls faster: the 400 ms tick alone used to eat a third of the move.
     var scanTimer = 0;
     function scanLoop() {
         scan();
-        var fast = CF.config.auto && CF.config.autoMode === 2;
+        queueTick();
+        var fast = CF.config.auto && bulletOn();
         scanTimer = setTimeout(scanLoop, fast ? 140 : 400);
     }
     scanLoop();

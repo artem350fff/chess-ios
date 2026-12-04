@@ -19,6 +19,7 @@ struct WebView: UIViewRepresentable {
     let reloadTrigger: Int
     let menuTrigger: Int
     let backTrigger: Int
+    let stealth: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -135,6 +136,23 @@ struct WebView: UIViewRepresentable {
             context.coordinator.lastBackTrigger = backTrigger
             if uiView.canGoBack { uiView.goBack() }
         }
+        if context.coordinator.lastStealth != stealth {
+            context.coordinator.lastStealth = stealth
+            let flag = stealth ? "true" : "false"
+            let js = """
+            (function(){
+                if (window.__ca && window.__ca.setStealth) window.__ca.setStealth(\(flag));
+                if (window.__caGui && window.__caGui.close && \(flag)) window.__caGui.close();
+            })();
+            """
+            uiView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        // WKUserContentController holds the coordinator strongly, so deinit
+        // never fires; the poll timer would otherwise outlive the view.
+        coordinator.teardown()
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
@@ -153,12 +171,14 @@ struct WebView: UIViewRepresentable {
         var lastReloadTrigger = 0
         var lastMenuTrigger = 0
         var lastBackTrigger = 0
+        var lastStealth = false
         private let savedCfgKey = "ca_saved_cfg"
         private var lastConfigJSON: String?
         private var hasRestoredCurrentPage = false
         private weak var mainWebView: WKWebView?
         private var progressObs: NSKeyValueObservation?
         private var hintTimer: Timer?
+        private var sideToMove: String = "w"
         private let engine = StockfishEngine()
 
         init(
@@ -192,10 +212,16 @@ struct WebView: UIViewRepresentable {
             if let saved = self.lastConfigJSON,
                let data = saved.data(using: .utf8),
                let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if let fc = dict["fromColor"] as? String { _fromColor.wrappedValue = fc }
-                if let tc = dict["toColor"] as? String { _toColor.wrappedValue = tc }
-                if let ac = dict["arrowColor"] as? String { _arrowColor.wrappedValue = ac }
-                _autoActive.wrappedValue = (dict["auto"] as? Bool) ?? false
+                // Deferred: makeCoordinator() runs inside the SwiftUI update cycle,
+                // and writing @State bindings there is a "modifying state during
+                // view update" (the values can be reverted by the in-flight update).
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if let fc = dict["fromColor"] as? String { self.fromColor = fc }
+                    if let tc = dict["toColor"] as? String { self.toColor = tc }
+                    if let ac = dict["arrowColor"] as? String { self.arrowColor = ac }
+                    self.autoActive = (dict["auto"] as? Bool) ?? false
+                }
             }
 
             engine.onReady = { [weak self] in
@@ -217,9 +243,16 @@ struct WebView: UIViewRepresentable {
         private func parseEval(_ line: String) {
             guard line.hasPrefix("info "), line.contains(" score ") else { return }
             let parts = line.split(separator: " ")
+            // MultiPV is set to 6, so every depth emits six scored lines.
+            // Only the primary line is the real eval; taking the last one
+            // shows the 6th-best score (sometimes the opposite sign).
+            if let mp = parts.firstIndex(of: "multipv"), mp + 1 < parts.count, parts[mp + 1] != "1" { return }
             guard let idx = parts.firstIndex(of: "score"), idx + 2 < parts.count else { return }
             let kind = parts[idx + 1]
-            guard let val = Double(parts[idx + 2]) else { return }
+            guard let raw = Double(parts[idx + 2]) else { return }
+            // UCI scores are from the side-to-move's point of view; the bar and
+            // the badge are drawn for White. Flip when Black is to move.
+            let val = sideToMove == "b" ? -raw : raw
             if kind == "cp" {
                 evalRatio = 1.0 / (1.0 + exp(-val / 400.0))
                 let pawns = val / 100.0
@@ -229,6 +262,14 @@ struct WebView: UIViewRepresentable {
                 let m = Int(val)
                 evalText = m > 0 ? "M\(m)" : "-M\(abs(m))"
             }
+        }
+
+        func teardown() {
+            hintTimer?.invalidate()
+            hintTimer = nil
+            progressObs = nil
+            mainWebView?.configuration.userContentController.removeScriptMessageHandler(forName: "sfIn")
+            engine.shutdown()
         }
 
         deinit {
@@ -321,15 +362,18 @@ struct WebView: UIViewRepresentable {
                               let tw = (t["w"] as? NSNumber)?.doubleValue ?? (t["s"] as? NSNumber)?.doubleValue,
                               let th = (t["h"] as? NSNumber)?.doubleValue ?? (t["s"] as? NSNumber)?.doubleValue else { return nil }
                         let label = (item["label"] as? String) ?? ""
+                        let mv = (item["mv"] as? String) ?? ""
                         let main = (item["main"] as? Bool) ?? false
                         return HintArrow(
                             index: idx,
                             from: HintRect(x: fx, y: fy, w: fw, h: fh),
                             to: HintRect(x: tx, y: ty, w: tw, h: th),
+                            mv: mv,
                             label: label,
                             main: main
                         )
                     }
+                    let delaySec = (dict["delaySec"] as? NSNumber)?.intValue ?? 0
                     self.hintState = HintState(
                         mode: mode,
                         multi: multi,
@@ -337,7 +381,8 @@ struct WebView: UIViewRepresentable {
                         viewW: vw,
                         viewH: vh,
                         ox: ox,
-                        oy: oy
+                        oy: oy,
+                        delaySec: delaySec
                     )
                 }
             }
@@ -345,15 +390,25 @@ struct WebView: UIViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.name == "sfIn", let cmd = message.body as? String else { return }
+            // Track whose turn it is so UCI's side-to-move scores can be shown
+            // from White's point of view.
+            if cmd.hasPrefix("position fen ") {
+                let fen = cmd.dropFirst("position fen ".count)
+                let fields = fen.split(separator: " ")
+                if fields.count > 1 {
+                    sideToMove = fields[1] == "b" ? "b" : "w"
+                }
+            }
             engine.send(cmd)
         }
+
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             if let url = navigationAction.request.url, url.scheme == "ca" {
                 if url.host == "cfg",
                    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
-                    let intKeys: Set<String> = ["accuracy", "rating", "autoMode"]
-                    let boolKeys: Set<String> = ["accuracyOn", "multi", "arrows", "auto", "timing", "focusPause", "weakMoves", "proctorGuard"]
+                    let intKeys: Set<String> = ["accuracy", "rating", "autoMode", "queueTc"]
+                    let boolKeys: Set<String> = ["accuracyOn", "multi", "arrows", "auto", "timing", "focusPause", "weakMoves", "proctorGuard", "autoTakes", "autoQueue"]
                     var dict: [String: Any] = [:]
                     for item in items {
                         let val = item.value ?? ""

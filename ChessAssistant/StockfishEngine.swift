@@ -72,4 +72,15 @@ final class StockfishEngine: NSObject, WKScriptMessageHandler, WKNavigationDeleg
             webView.loadFileURL(url, allowingReadAccessTo: Bundle.main.bundleURL)
         }
     }
+
+    func shutdown() {
+        // The config's userContentController retains this object, so dropping
+        // the coordinator alone would leak the hidden web view for good.
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "sfOut")
+        webView.stopLoading()
+        webView.removeFromSuperview()
+        onLine = nil
+        onReady = nil
+        isReady = false
+    }
 }

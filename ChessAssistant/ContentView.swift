@@ -19,10 +19,11 @@ struct ContentView: View {
     @State private var debugStatus = ""
     @State private var isBarCollapsed = false
     @State private var hintsVisible = true
+    @State private var isStealth = false
 
     var body: some View {
         VStack(spacing: 0) {
-            if !isBarCollapsed {
+            if !isBarCollapsed && !isStealth {
                 HStack(spacing: 8) {
                     Text("CA")
                         .font(.headline)
@@ -116,62 +117,87 @@ struct ContentView: View {
                     debugStatus: $debugStatus,
                     reloadTrigger: reloadTrigger,
                     menuTrigger: menuTrigger,
-                    backTrigger: backTrigger
+                    backTrigger: backTrigger,
+                    stealth: isStealth
                 )
 
-                HintOverlayView(
-                    hintState: hintState,
-                    fromColorHex: fromColor,
-                    toColorHex: toColor,
-                    arrowColorHex: arrowColor,
-                    visible: hintsVisible
-                )
+                if !isStealth {
+                    HintOverlayView(
+                        hintState: hintState,
+                        fromColorHex: fromColor,
+                        toColorHex: toColor,
+                        arrowColorHex: arrowColor,
+                        visible: hintsVisible
+                    )
+                }
 
                 // Minimalist 3pt Eval Bar along the left edge
-                GeometryReader { geo in
-                    VStack(spacing: 0) {
-                        Color.black.opacity(0.65)
-                            .frame(height: geo.size.height * (1.0 - evalRatio))
-                        Color.white.opacity(0.90)
-                            .frame(height: geo.size.height * evalRatio)
+                if !isStealth {
+                    GeometryReader { geo in
+                        VStack(spacing: 0) {
+                            Color.black.opacity(0.65)
+                                .frame(height: geo.size.height * (1.0 - evalRatio))
+                            Color.white.opacity(0.90)
+                                .frame(height: geo.size.height * evalRatio)
+                        }
+                        .frame(width: 3)
+                        .animation(.easeOut(duration: 0.25), value: evalRatio)
                     }
-                    .frame(width: 3)
-                    .animation(.easeOut(duration: 0.25), value: evalRatio)
+                    .allowsHitTesting(false)
                 }
-                .allowsHitTesting(false)
 
-                if isBarCollapsed {
-                    HStack(spacing: 6) {
-                        Text(evalText)
-                            .font(.caption2.monospacedDigit().bold())
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 5)
-                            .background(.ultraThinMaterial)
-                            .clipShape(Capsule())
-                        Button(action: { hintsVisible.toggle() }) {
-                            Image(systemName: hintsVisible ? "eye" : "eye.slash")
-                                .font(.caption)
-                                .padding(8)
+                if isBarCollapsed && !isStealth {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Text(evalText)
+                                .font(.caption2.monospacedDigit().bold())
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 5)
                                 .background(.ultraThinMaterial)
-                                .clipShape(Circle())
+                                .clipShape(Capsule())
+                            Button(action: { hintsVisible.toggle() }) {
+                                Image(systemName: hintsVisible ? "eye" : "eye.slash")
+                                    .font(.caption)
+                                    .padding(8)
+                                    .background(.ultraThinMaterial)
+                                    .clipShape(Circle())
+                            }
+                            Button(action: { menuTrigger += 1 }) {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.caption)
+                                    .padding(8)
+                                    .background(.ultraThinMaterial)
+                                    .clipShape(Circle())
+                            }
+                            Button(action: { withAnimation(.easeInOut(duration: 0.2)) { isBarCollapsed = false } }) {
+                                Image(systemName: "chevron.down")
+                                    .font(.caption)
+                                    .padding(8)
+                                    .background(.ultraThinMaterial)
+                                    .clipShape(Circle())
+                            }
                         }
-                        Button(action: { menuTrigger += 1 }) {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.caption)
-                                .padding(8)
-                                .background(.ultraThinMaterial)
-                                .clipShape(Circle())
-                        }
-                        Button(action: { withAnimation(.easeInOut(duration: 0.2)) { isBarCollapsed = false } }) {
-                            Image(systemName: "chevron.down")
-                                .font(.caption)
-                                .padding(8)
-                                .background(.ultraThinMaterial)
-                                .clipShape(Circle())
-                        }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    .padding(.top, 8)
                     .padding(.trailing, 10)
+                    .padding(.bottom, 62)
+                }
+
+                // Invisible stealth toggle: bottom-right corner, no visuals.
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Color.clear
+                            .frame(width: 48, height: 48)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    isStealth.toggle()
+                                }
+                            }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
