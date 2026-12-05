@@ -163,6 +163,15 @@ struct HintOverlayView: View {
                                 with: .color(Color.black.opacity(0.45)),
                                 style: StrokeStyle(lineWidth: lineWidth + 2.5, lineCap: .round)
                             )
+                            if item.main {
+                                // Soft halo under the main move so it reads at a
+                                // glance on both light and dark squares.
+                                context.stroke(
+                                    shaft,
+                                    with: .color(colors.arrow.opacity(0.20)),
+                                    style: StrokeStyle(lineWidth: lineWidth + 6, lineCap: .round)
+                                )
+                            }
                             context.stroke(
                                 shaft,
                                 with: .color(colors.arrow.opacity(alpha)),
@@ -202,19 +211,21 @@ struct HintOverlayView: View {
                                 height: item.to.h * sy
                             )
                             Text(item.label)
-                                .font(.system(size: 10, weight: .heavy, design: .rounded))
+                                .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+                                .monospacedDigit()
                                 .foregroundColor(.white)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2.5)
                                 .background(
                                     Capsule()
-                                        .fill(Color.black.opacity(0.78))
+                                        .fill(Color.black.opacity(0.72))
                                         .overlay(
                                             Capsule()
-                                                .stroke(accent.opacity(0.95), lineWidth: 1.2)
+                                                .stroke(accent.opacity(0.9), lineWidth: 1.1)
                                         )
                                 )
-                                .shadow(color: .black.opacity(0.4), radius: 2, y: 1)
+                                .shadow(color: accent.opacity(0.35), radius: 5, y: 1)
+                                .shadow(color: .black.opacity(0.35), radius: 3, y: 2)
                                 .position(
                                     x: min(max(24, tRect.maxX - 10), geo.size.width - 24),
                                     y: max(12, tRect.minY + 8)

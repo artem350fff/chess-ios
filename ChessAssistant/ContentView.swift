@@ -21,38 +21,54 @@ struct ContentView: View {
     @State private var isStealth = false
     @State private var showStealthDot = true
 
+    private var evalTint: Color {
+        if evalText.hasPrefix("-") { return Color(hex: "#F43F5E") }
+        if evalText.hasPrefix("+") || evalText.hasPrefix("M") { return Color(hex: "#22C55E") }
+        return .primary
+    }
+
     private var floatingControls: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 9) {
             if isLoading {
                 ProgressView()
-                    .scaleEffect(0.7)
-                    .padding(6)
-                    .background(.ultraThinMaterial)
-                    .clipShape(Circle())
+                    .scaleEffect(0.6)
+                    .frame(width: 12, height: 12)
+            }
+            if autoActive {
+                Circle()
+                    .fill(Color(hex: "#22C55E"))
+                    .frame(width: 6, height: 6)
+                    .shadow(color: Color(hex: "#22C55E").opacity(0.7), radius: 3)
             }
             Text(evalText)
-                .font(.caption2.monospacedDigit().bold())
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(.ultraThinMaterial)
-                .clipShape(Capsule())
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(evalTint)
+            Rectangle()
+                .fill(Color.primary.opacity(0.16))
+                .frame(width: 0.7, height: 13)
             Button(action: { backTrigger += 1 }) {
                 Image(systemName: "chevron.left")
-                    .font(.caption)
-                    .padding(9)
-                    .background(.ultraThinMaterial)
-                    .clipShape(Circle())
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 22, height: 20)
             }
             Button(action: { menuTrigger += 1 }) {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.caption)
-                    .padding(9)
-                    .background(.ultraThinMaterial)
-                    .clipShape(Circle())
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 22, height: 20)
             }
         }
-        .padding(.top, 46)
-        .padding(.trailing, 10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(
+            Capsule()
+                .stroke(Color.white.opacity(0.16), lineWidth: 0.7)
+        )
+        .shadow(color: .black.opacity(0.16), radius: 12, x: 0, y: 3)
+        .buttonStyle(.plain)
+        .padding(.top, 44)
+        .padding(.trailing, 12)
     }
 
     var body: some View {
@@ -127,8 +143,18 @@ struct ContentView: View {
                                 Group {
                                     if isStealth && showStealthDot {
                                         Circle()
-                                            .fill(Color.white.opacity(0.22))
-                                            .frame(width: 16, height: 16)
+                                            .fill(.ultraThinMaterial)
+                                            .frame(width: 24, height: 24)
+                                            .overlay(
+                                                Circle()
+                                                    .fill(Color.white.opacity(0.3))
+                                                    .frame(width: 9, height: 9)
+                                            )
+                                            .overlay(
+                                                Circle()
+                                                    .stroke(Color.white.opacity(0.16), lineWidth: 0.7)
+                                            )
+                                            .shadow(color: .black.opacity(0.22), radius: 7, x: 0, y: 2)
                                     }
                                 },
                                 alignment: .center
