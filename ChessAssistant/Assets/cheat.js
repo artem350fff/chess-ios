@@ -139,7 +139,16 @@
             arrowColor: '#14B8A6'
         }
     };
-    window.__qx = CF;
+    try {
+        Object.defineProperty(window, '__qx', {
+            value: CF,
+            enumerable: false,
+            configurable: false,
+            writable: false
+        });
+    } catch (e) {
+        window.__qx = CF;
+    }
 
     function status(t) {
         CF.status = t;
@@ -771,7 +780,10 @@
         // The losing branch above (260 cp) is exactly how a bad position turned
         // into a lost game. Above 2100 the cap stays tight no matter what the
         // eval says; bullet gets a tighter cap too, one dropped piece ends it.
-        if (eliteOn()) cap = 30;
+        // Even at the top level a small pool of near-best lines stays open:
+        // engine-perfect play every move is impossible for a human and reads as
+        // one on the stats page.
+        if (eliteOn()) cap = 55;
         else if (bulletOn()) cap = Math.min(cap, 35);
         var pick = list[0], pickD = Infinity;
         for (i = 0; i < list.length; i++) {
@@ -802,7 +814,9 @@
             if (CF.topStreak >= 3) p -= 10;
             if (Math.abs(CF.lastEval | 0) > 700) p -= 6;
         }
-        return clamp(p, 18, 97);
+        // Ceiling under 95 plus a small per-move jitter: no human sustains
+        // engine-grade precision, and a flat distribution is a signature.
+        return clamp(p + (Math.random() - 0.5) * 2.4, 18, 94);
     }
 
     function recordMove(chosen, list) {
@@ -924,11 +938,14 @@
         return playLevel() >= 2100;
     }
 
-    // Minimum target accuracy. 98 = play the engine line; the accuracy filter
-    // still runs, but there is no line left that is worth dropping.
+    // Minimum target accuracy. Even the top setting stays inside the range a
+    // strong human actually produces: a flat 98% every game is the loudest
+    // fingerprint there is. The value is randomised per game so the recorded
+    // accuracy has a real spread.
     function strongFloor() {
-        if (eliteOn()) return 98;
-        if (bulletOn()) return 93;
+        var form = CF.formBase || 89;
+        if (eliteOn()) return form + (Math.random() - 0.5) * 3;
+        if (bulletOn()) return form - 4 + (Math.random() - 0.5) * 3;
         return 0;
     }
 
@@ -960,10 +977,14 @@
         var target = CF.config.accuracyOn ? effectiveAccuracy(feat) : ratingAccuracy();
         var floor = strongFloor();
         if (floor > target) target = floor;
+        // Cached so the badge and the variant list describe the line that is
+        // actually being played, not a fresh random draw.
+        CF.targetNow = target;
         return pickAtAccuracy(list, target);
     }
 
     function displayTarget() {
+        if (typeof CF.targetNow === 'number') return CF.targetNow;
         var t = CF.config.accuracyOn
                 ? effectiveAccuracy({ complexity: CF.complexity || 0.5 })
                 : ratingAccuracy();
@@ -1681,6 +1702,9 @@
         CF.autoMv = mv;
         CF.autoSetAt = Date.now();
         delay = humanize(clockClamp(delay));
+        // Spread the distribution: identical gap lengths are the pattern a
+        // statistical check looks for first.
+        delay = Math.round(delay * (0.86 + Math.random() * 0.28));
         CF.autoDue = CF.autoSetAt + delay;
         // Mode 3: fire when the on-screen countdown reaches 0, i.e. one second
         // before the stored deadline that the display is aligned to.
@@ -1885,6 +1909,7 @@
         if (CF.busy) return;
         CF.busy = true;
         CF.candidates = [];
+        CF.targetNow = null;
         CF.pendingFen = fen;
         CF.analyzedFen = fen;
         CF.analyzeAt = Date.now();
@@ -2619,6 +2644,9 @@
             CF.iprN = 0;
             CF.iprRating = 0;
             CF.topStreak = 0;
+            // Per-game form: every human has a good day and a bad day, and a
+            // constant strength is the pattern fair-play checks look for.
+            CF.formBase = 88 + Math.random() * 5;
             CF.oppElo = 0;
             CF.oppEloBest = 0;
             CF.eloBest = 0;
@@ -2966,6 +2994,17 @@
             if (CF.queueStep !== 'end') {
                 CF.queueStep = 'end'; CF.queueAt = now + 2500;
                 status('Авто-партии: партия окончена'); return;
+            }
+            CF.queueGames = (CF.queueGames || 0) + 1;
+            if (!CF.queueCap) CF.queueCap = 6 + Math.floor(Math.random() * 7);
+            if (CF.queueGames >= CF.queueCap) {
+                // Long break after a batch: a session that never pauses is the
+                // loudest pattern there is.
+                CF.queueGames = 0;
+                CF.queueCap = 6 + Math.floor(Math.random() * 7);
+                CF.queueAt = now + 180000 + Math.random() * 420000;
+                status('Авто-партии: перерыв');
+                location.href = 'https://www.chess.com/play/online'; return;
             }
             // A navigation after a confirmed result, never in an active game.
             // Random break between games: back-to-back instant re-queues are a

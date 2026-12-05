@@ -354,18 +354,30 @@
   }
 
   // Ban-risk label: the row itself still works, the tag just says how visible
-  // that function is to fair-play analysis.
+  // that function is to fair-play analysis. A falsy level removes the tag, so
+  // a row whose risk changes with its value (accuracy) can be repainted.
   function riskTag(key, level) {
     var r = rows[key];
     if (!r) return;
+    if (!level) {
+      if (r.risk && r.risk.parentNode) r.risk.parentNode.removeChild(r.risk);
+      r.risk = null;
+      return;
+    }
     var hex = level === 'high' ? '#ef4444' : (level === 'medium' ? '#f59e0b' : '#22c55e');
-    var tag = el('span',
-      'display:inline-block;vertical-align:middle;margin-left:6px;padding:1px 5px;' +
-      'border-radius:999px;font:700 7.5px/1.25 Inter,system-ui,sans-serif;letter-spacing:.02em;' +
-      'color:' + hex + ';background:' + hex + '1f;border:1px solid ' + hex + '59;' +
-      'position:relative;z-index:2;white-space:nowrap;',
-      r.button, level === 'low' ? 'низкий' : (level === 'medium' ? 'средний' : 'высокий'));
-    tag.setAttribute('aria-label', 'Риск блокировки: ' + level);
+    var text = level === 'low' ? 'низкий' : (level === 'medium' ? 'средний' : 'высокий');
+    if (!r.risk) {
+      r.risk = el('span',
+        'display:inline-block;vertical-align:middle;margin-left:6px;padding:1px 5px;' +
+        'border-radius:999px;font:700 7.5px/1.25 Inter,system-ui,sans-serif;letter-spacing:.02em;' +
+        'position:relative;z-index:2;white-space:nowrap;',
+        r.button);
+    }
+    r.risk.style.color = hex;
+    r.risk.style.background = hex + '1f';
+    r.risk.style.border = '1px solid ' + hex + '59';
+    r.risk.textContent = text;
+    r.risk.setAttribute('aria-label', 'Риск блокировки: ' + level);
   }
 
   // ---------- menus ----------
@@ -483,7 +495,6 @@
   // ---------- multi ----------
   var multi = makeRow('multi', 'Несколько вариантов ходов', true);
   bindDots('multi');
-  riskTag('multi', 'medium');
   multi.button.addEventListener('click', function () {
     cfg.multi = !cfg.multi;
     paintRow('multi', cfg.multi);
@@ -561,7 +572,6 @@
   // ---------- accuracy ----------
   var acc = makeRow('accuracy', 'Точность', true);
   bindDots('accuracy');
-  riskTag('accuracy', 'high');
   acc.button.addEventListener('click', function () {
     cfg.accuracyOn = !cfg.accuracyOn;
     paintRow('accuracy', cfg.accuracyOn);
@@ -601,6 +611,9 @@
     meterFill.style.background = accColor(v);
     accRange.value = String(v);
     paintRow('accuracy', cfg.accuracyOn);
+    // Above 70% the app starts picking near-engine lines every move, which is
+    // exactly what fair-play stats flag. Below it the tag stays off.
+    riskTag('accuracy', v > 70 ? 'high' : null);
   }
   accRange.addEventListener('input', function () {
     cfg.accuracy = clamp(parseInt(accRange.value, 10) || 30, 30, 100);
@@ -612,7 +625,6 @@
   // Shows the otherwise invisible hide button while stealth is on, so there
   // is always a way back out of it.
   var sdot = makeRow('stealthDot', 'Кнопка скрытия', false);
-  riskTag('stealthDot', 'low');
   sdot.button.addEventListener('click', function () {
     cfg.stealthDot = !cfg.stealthDot;
     paintRow('stealthDot', cfg.stealthDot);
@@ -625,7 +637,6 @@
   // 1-10 s pins it to an exact number of seconds.
   var tmr = makeRow('hintDelay', 'Таймер', true);
   bindDots('hintDelay');
-  riskTag('hintDelay', 'medium');
   var tmrInner = menuFor('hintDelay');
   var tmrRow = el('div',
     'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;' +
@@ -1257,7 +1268,14 @@
       };
     }
   };
-  // Saved settings: page-local storage first (survives reloads, finished games
+  // Hidden from enumeration as well, so Object.keys(window) stays clean.
+  try {
+    Object.defineProperty(window, '__qxGui', {
+      value: window.__qxGui,
+      enumerable: false,
+      configurable: true
+    });
+  } catch (e) {}
   // and app restarts), then whatever the native side seeded at document start.
   try {
     var rawSaved = null;
