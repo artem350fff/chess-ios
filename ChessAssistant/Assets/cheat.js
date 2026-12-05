@@ -127,6 +127,7 @@
             focusPause: true,
             weakMoves: false,
             proctorGuard: true,
+            hintDelay: 0,
             autoTakes: false,
             autoMode: 0,
             autoQueue: false,
@@ -256,6 +257,10 @@
                 CF.config.autoMode = mode;
                 modeChanged = true;
             }
+        }
+        if (typeof c.hintDelay === 'number') {
+            var hd = Math.max(0, Math.min(10, Math.round(c.hintDelay)));
+            CF.config.hintDelay = hd;
         }
         if (typeof c.opening === 'string' && c.opening !== CF.config.opening) {
             CF.config.opening = c.opening;
@@ -1117,6 +1122,14 @@
         CF.complexity = features.complexity;
         CF.moveKind = features.kind;
         var mode = CF.config.autoMode | 0;
+        var fixed = (CF.config.hintDelay | 0) * 1000;
+        if (fixed > 0) {
+            // Timer value picked in the settings panel: the countdown always
+            // runs exactly this long, whatever the speed mode is.
+            CF.bestDelayMs = fixed;
+            CF.moveKind = (CF.config.hintDelay | 0) + ' с';
+            return;
+        }
         if (!CF.config.timing) {
             CF.bestDelayMs = Math.round(850 + Math.random() * 550);
             if (mode === 3) CF.bestDelayMs = Math.round(1200 + Math.random() * 800);
@@ -1176,6 +1189,13 @@
             return bb;
         }
         if (!CF.config.timing) return CF.config.auto ? 1300 : 900;
+        if (!CF.config.auto) {
+            // Manual play: a hint that arrives late is worth less than a good
+            // one, so the search is short — just long enough to see the tactic.
+            var hc = preComplexity();
+            return Math.round(hc >= 0.78 ? 850 + Math.random() * 250
+                                         : 380 + Math.random() * 170);
+        }
         var c = preComplexity();
         var b = clamp(420 + c * c * 4200, 420, 4600);
         // Auto also gets more search on hard positions; the longer human pause
@@ -1867,6 +1887,7 @@
                 ? 1000 + Math.random() * 200
                 : 320 + Math.random() * 330;
         }
+        if ((CF.config.hintDelay | 0) > 0) preDelay = (CF.config.hintDelay | 0) * 1000;
         CF.autoDue = CF.analyzeAt + preDelay;
         cmd('stop');
         // MultiPV is a search option, so it may only change between searches.
@@ -3151,7 +3172,7 @@
         scan();
         queueTick();
         var fast = CF.config.auto && bulletOn();
-        scanTimer = setTimeout(scanLoop, fast ? 140 : 400);
+        scanTimer = setTimeout(scanLoop, fast ? 120 : 220);
     }
     scanLoop();
 })();

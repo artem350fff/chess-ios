@@ -116,6 +116,8 @@ struct HintOverlayView: View {
                             RoundedRectangle(cornerRadius: 5)
                                 .stroke(ring.opacity(0.85), lineWidth: 2)
                                 .frame(width: max(4, tRect.width - 2), height: max(4, tRect.height - 2))
+                                .shadow(color: ring.opacity(0.45), radius: 6)
+                                .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
                                 .position(x: tRect.midX, y: tRect.midY)
                         }
                     }
@@ -174,7 +176,14 @@ struct HintOverlayView: View {
                             }
                             context.stroke(
                                 shaft,
-                                with: .color(colors.arrow.opacity(alpha)),
+                                with: .linearGradient(
+                                    Gradient(colors: [
+                                        colors.arrow.opacity(alpha),
+                                        colors.arrow.opacity(alpha * 0.6)
+                                    ]),
+                                    startPoint: startPt,
+                                    endPoint: shaftEnd
+                                ),
                                 style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                             )
 
@@ -195,7 +204,14 @@ struct HintOverlayView: View {
                                 with: .color(Color.black.opacity(0.45)),
                                 style: StrokeStyle(lineWidth: 2, lineJoin: .round)
                             )
-                            context.fill(head, with: .color(colors.arrow.opacity(alpha)))
+                            context.fill(head, with: .linearGradient(
+                                Gradient(colors: [
+                                    colors.arrow.opacity(alpha),
+                                    colors.arrow.opacity(alpha * 0.78)
+                                ]),
+                                startPoint: p1,
+                                endPoint: p2
+                            ))
                         }
                     }
 

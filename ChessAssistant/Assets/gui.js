@@ -24,6 +24,7 @@
     weakMoves: false,
     proctorGuard: true,
     stealthDot: true,
+    hintDelay: 0,
     autoTakes: false,
     autoMode: 0,
     autoQueue: false,
@@ -588,6 +589,48 @@
     jelly(sdot.button);
   });
 
+  // ---------- timer ----------
+  // The countdown length. 0 keeps the adaptive timing chosen by the engine;
+  // 1-10 s pins it to an exact number of seconds.
+  var tmr = makeRow('hintDelay', 'Таймер', true);
+  bindDots('hintDelay');
+  var tmrInner = menuFor('hintDelay');
+  var tmrRow = el('div',
+    'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;' +
+    'color:rgba(255,255,255,.72);font-size:11px;', tmrInner);
+  tmrRow.className = 'glass-menu-row';
+  var tmrLabel = el('span', 'font:500 11px/1.3 Inter,"Segoe UI",system-ui,sans-serif;', tmrRow, 'Авто');
+  var tmrMeter = el('div',
+    'position:relative;height:12px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden;', tmrInner);
+  tmrMeter.className = 'glass-menu-meter';
+  var tmrFill = el('div',
+    'position:absolute;left:0;top:0;bottom:0;width:0;' +
+    'transition:width 120ms linear,background-color 180ms ease;', tmrMeter);
+  tmrFill.className = 'glass-menu-meter-fill';
+  var tmrRange = el('input',
+    'position:absolute;left:0;right:0;top:-4px;bottom:-4px;width:100%;height:20px;margin:0;' +
+    'opacity:0;cursor:pointer;', tmrMeter);
+  tmrRange.type = 'range';
+  tmrRange.min = '0';
+  tmrRange.max = '10';
+  tmrRange.step = '1';
+  tmrRange.className = 'acc-range';
+  tmrRange.setAttribute('aria-label', 'Таймер');
+  function paintTimer() {
+    var v = clamp(Math.round(cfg.hintDelay), 0, 10);
+    tmrLabel.textContent = v === 0 ? 'Авто' : v + ' с';
+    tmrFill.style.width = (v / 10) * 100 + '%';
+    tmrFill.style.background = v === 0 ? 'rgba(255,255,255,.25)'
+      : (v <= 3 ? '#4f8a4c' : (v <= 6 ? '#8bc978' : '#d4b24a'));
+    tmrRange.value = String(v);
+    paintRow('hintDelay', v > 0);
+  }
+  tmrRange.addEventListener('input', function () {
+    cfg.hintDelay = clamp(parseInt(tmrRange.value, 10) || 0, 0, 10);
+    paintTimer();
+    queue();
+  });
+
   // ---------- auto ----------
   var auto = makeRow('auto', 'Авто ход', true);
   bindDots('auto');
@@ -974,6 +1017,7 @@
       '&proctorGuard=' + (cfg.proctorGuard ? 1 : 0) +
       '&autoTakes=' + (cfg.autoTakes ? 1 : 0) +
       '&stealthDot=' + (cfg.stealthDot ? 1 : 0) +
+      '&hintDelay=' + (cfg.hintDelay | 0) +
       '&autoMode=' + cfg.autoMode +
       '&autoQueue=' + (cfg.autoQueue ? 1 : 0) +
       '&queueTc=' + (cfg.queueTc | 0) +
@@ -1108,6 +1152,9 @@
     if (typeof c.proctorGuard === 'boolean') cfg.proctorGuard = c.proctorGuard;
     if (typeof c.autoTakes === 'boolean') cfg.autoTakes = c.autoTakes;
     if (typeof c.stealthDot === 'boolean') cfg.stealthDot = c.stealthDot;
+    if (typeof c.hintDelay === 'number') {
+      cfg.hintDelay = Math.max(0, Math.min(10, Math.round(c.hintDelay)));
+    }
     if (typeof c.autoQueue === 'boolean') cfg.autoQueue = c.autoQueue;
     if (typeof c.queueTc === 'number') {
       cfg.queueTc = Math.max(0, Math.min(3, Math.round(c.queueTc)));
@@ -1129,6 +1176,7 @@
     paintRow('multi', cfg.multi);
     paintRow('auto', cfg.auto);
     paintRow('stealthDot', cfg.stealthDot);
+    paintTimer();
     paintAccuracy();
     renderSeg();
     renderEngines();
@@ -1156,6 +1204,7 @@
           multi: cfg.multi, auto: cfg.auto, timing: cfg.timing, focusPause: cfg.focusPause,
           weakMoves: cfg.weakMoves, proctorGuard: cfg.proctorGuard,
           stealthDot: cfg.stealthDot,
+          hintDelay: cfg.hintDelay,
           autoTakes: cfg.autoTakes,
           autoQueue: cfg.autoQueue,
           queueTc: cfg.queueTc,

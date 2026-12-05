@@ -435,7 +435,7 @@ struct WebView: UIViewRepresentable {
             if let url = navigationAction.request.url, url.scheme == "ca" {
                 if url.host == "cfg",
                    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
-                    let intKeys: Set<String> = ["accuracy", "rating", "autoMode", "queueTc"]
+                    let intKeys: Set<String> = ["accuracy", "rating", "autoMode", "queueTc", "hintDelay"]
                     let boolKeys: Set<String> = ["accuracyOn", "multi", "arrows", "auto", "timing", "focusPause", "weakMoves", "proctorGuard", "autoTakes", "autoQueue", "stealthDot"]
                     var dict: [String: Any] = [:]
                     for item in items {

@@ -2,6 +2,62 @@
 import SwiftUI
 import UIKit
 
+/// Shared palette so the chrome, the eval bar and the board overlay agree.
+enum AppTheme {
+    static let accent = Color(hex: "#14B8A6")
+    static let good = Color(hex: "#22C55E")
+    static let bad = Color(hex: "#F43F5E")
+    static let glassStroke = LinearGradient(
+        colors: [Color.white.opacity(0.32), Color.white.opacity(0.06)],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+    static let sheen = LinearGradient(
+        colors: [Color.white.opacity(0.16), Color.white.opacity(0.02), Color.clear],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+}
+
+/// Soft press feedback: the chrome should feel like a system control.
+struct PressScale: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.88 : 1)
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .animation(.spring(response: 0.26, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
+/// The faint dot that marks the hidden stealth strip while stealth is on.
+struct StealthDot: View {
+    @State private var breathe = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(AppTheme.good.opacity(0.16))
+                .frame(width: 30, height: 30)
+                .scaleEffect(breathe ? 1.15 : 0.9)
+            Circle()
+                .fill(.ultraThinMaterial)
+                .frame(width: 24, height: 24)
+            Circle()
+                .fill(Color.white.opacity(0.34))
+                .frame(width: 8, height: 8)
+            Circle()
+                .stroke(Color.white.opacity(0.18), lineWidth: 0.7)
+                .frame(width: 24, height: 24)
+        }
+        .shadow(color: .black.opacity(0.25), radius: 8, x: 0, y: 2)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                breathe = true
+            }
+        }
+    }
+}
+
 struct ContentView: View {
     @State private var reloadTrigger = 0
     @State private var menuTrigger = 0
@@ -22,53 +78,81 @@ struct ContentView: View {
     @State private var showStealthDot = true
 
     private var evalTint: Color {
-        if evalText.hasPrefix("-") { return Color(hex: "#F43F5E") }
-        if evalText.hasPrefix("+") || evalText.hasPrefix("M") { return Color(hex: "#22C55E") }
+        if evalText.hasPrefix("-") { return AppTheme.bad }
+        if evalText.hasPrefix("+") || evalText.hasPrefix("M") { return AppTheme.good }
         return .primary
     }
 
-    private var floatingControls: some View {
-        HStack(spacing: 9) {
+    private var controlPill: some View {
+        HStack(spacing: 10) {
             if isLoading {
                 ProgressView()
-                    .scaleEffect(0.6)
+                    .scaleEffect(0.55)
                     .frame(width: 12, height: 12)
             }
             if autoActive {
                 Circle()
-                    .fill(Color(hex: "#22C55E"))
+                    .fill(AppTheme.good)
                     .frame(width: 6, height: 6)
-                    .shadow(color: Color(hex: "#22C55E").opacity(0.7), radius: 3)
+                    .shadow(color: AppTheme.good.opacity(0.8), radius: 4)
             }
             Text(evalText)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(.system(size: 11.5, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundColor(evalTint)
             Rectangle()
-                .fill(Color.primary.opacity(0.16))
-                .frame(width: 0.7, height: 13)
+                .fill(Color.primary.opacity(0.14))
+                .frame(width: 0.7, height: 14)
             Button(action: { backTrigger += 1 }) {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 22, height: 20)
+                    .font(.system(size: 12, weight: .bold))
+                    .frame(width: 24, height: 22)
+                    .contentShape(Rectangle())
             }
             Button(action: { menuTrigger += 1 }) {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 22, height: 20)
+                    .font(.system(size: 12, weight: .bold))
+                    .frame(width: 24, height: 22)
+                    .contentShape(Rectangle())
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .foregroundColor(.primary)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8)
         .background(.ultraThinMaterial, in: Capsule())
-        .overlay(
-            Capsule()
-                .stroke(Color.white.opacity(0.16), lineWidth: 0.7)
-        )
-        .shadow(color: .black.opacity(0.16), radius: 12, x: 0, y: 3)
-        .buttonStyle(.plain)
-        .padding(.top, 44)
+        .overlay(AppTheme.sheen.clipShape(Capsule()).allowsHitTesting(false))
+        .overlay(Capsule().stroke(AppTheme.glassStroke, lineWidth: 0.8))
+        .shadow(color: .black.opacity(0.22), radius: 16, x: 0, y: 5)
+        .shadow(color: .black.opacity(0.10), radius: 3, x: 0, y: 1)
+        .buttonStyle(PressScale())
+        .padding(.top, 42)
         .padding(.trailing, 12)
+    }
+
+    private var evalBar: some View {
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [Color.black.opacity(0.78), Color.black.opacity(0.52)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: geo.size.height * (1.0 - evalRatio))
+                LinearGradient(
+                    colors: [Color.white.opacity(0.94), Color.white.opacity(0.72)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: geo.size.height * evalRatio)
+            }
+            .frame(width: 4)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(Color.black.opacity(0.22), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.28), radius: 3, x: 1, y: 0)
+            .animation(.easeOut(duration: 0.25), value: evalRatio)
+        }
+        .padding(.vertical, 6)
+        .allowsHitTesting(false)
     }
 
     var body: some View {
@@ -79,7 +163,7 @@ struct ContentView: View {
                     .foregroundColor(.white)
                     .padding(8)
                     .frame(maxWidth: .infinity)
-                    .background(Color.red)
+                    .background(AppTheme.bad)
             }
 
             ZStack(alignment: .topTrailing) {
@@ -112,26 +196,15 @@ struct ContentView: View {
                         arrowColorHex: arrowColor,
                         visible: true
                     )
+                    .transition(.opacity)
 
-                    // Minimalist 3pt Eval Bar along the left edge
-                    GeometryReader { geo in
-                        VStack(spacing: 0) {
-                            Color.black.opacity(0.65)
-                                .frame(height: geo.size.height * (1.0 - evalRatio))
-                            Color.white.opacity(0.90)
-                                .frame(height: geo.size.height * evalRatio)
-                        }
-                        .frame(width: 3)
-                        .animation(.easeOut(duration: 0.25), value: evalRatio)
-                    }
-                    .allowsHitTesting(false)
-
-                    floatingControls
+                    evalBar
+                    controlPill
+                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .topTrailing)))
                 }
 
-                // Invisible stealth toggle: bottom-right corner only, spread
-                // across a wide strip so it is easy to hit. While stealth is
-                // on it shows a faint dot so there is always a way back out.
+                // Invisible stealth strip: bottom-right corner only, wide on
+                // purpose. While stealth is on, a breathing dot marks it.
                 VStack {
                     Spacer()
                     HStack {
@@ -142,30 +215,20 @@ struct ContentView: View {
                             .overlay(
                                 Group {
                                     if isStealth && showStealthDot {
-                                        Circle()
-                                            .fill(.ultraThinMaterial)
-                                            .frame(width: 24, height: 24)
-                                            .overlay(
-                                                Circle()
-                                                    .fill(Color.white.opacity(0.3))
-                                                    .frame(width: 9, height: 9)
-                                            )
-                                            .overlay(
-                                                Circle()
-                                                    .stroke(Color.white.opacity(0.16), lineWidth: 0.7)
-                                            )
-                                            .shadow(color: .black.opacity(0.22), radius: 7, x: 0, y: 2)
+                                        StealthDot()
+                                            .transition(.opacity.combined(with: .scale))
                                     }
                                 },
                                 alignment: .center
                             )
                             .onTapGesture {
-                                withAnimation(.easeInOut(duration: 0.15)) {
+                                withAnimation(.easeInOut(duration: 0.18)) {
                                     isStealth.toggle()
                                 }
                             }
                     }
                 }
+                .allowsHitTesting(true)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
