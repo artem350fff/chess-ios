@@ -1,6 +1,6 @@
 // JavaScript / gui.js / Android WebView / GlassLab panel, 3 functions, color pickers, timing toast.
 (function () {
-  if (window.__caGui) return;
+  if (window.__qxGui) return;
 
   var EASE = 'cubic-bezier(.22,1,.36,1)';
   var FILL_GRAD = 'linear-gradient(90deg,#425f3f 0%,#597c53 45%,#6c8f63 100%)';
@@ -10,6 +10,19 @@
 
   try {
     document.documentElement.style.setProperty('-webkit-tap-highlight-color', 'transparent');
+  } catch (e) {}
+
+  // Every control gets the same press-in: a quick spring-like squeeze plus a
+  // brightness lift. Inline transitions on individual buttons are overridden
+  // here so the feel is identical across the panel.
+  try {
+    var pressCss = document.createElement('style');
+    pressCss.textContent =
+      'button,[role="button"]{transition:transform 140ms cubic-bezier(.2,1.3,.4,1),opacity 140ms ease,filter 140ms ease !important;' +
+      'transform-origin:center center;will-change:transform;}' +
+      'button:active,[role="button"]:active{transform:scale(.93) !important;opacity:.85 !important;filter:brightness(1.1);}' +
+      'button:disabled,[aria-disabled="true"]{transform:none !important;opacity:.5 !important;}';
+    (document.head || document.documentElement).appendChild(pressCss);
   } catch (e) {}
 
   var cfg = {
@@ -193,7 +206,7 @@
   var BOARD_FRAMES = 36, BOARD_COLS = 6, BOARD_STEP = Math.PI * 2 / BOARD_FRAMES;
   var boardYaw = 0, boardVel = 0, boardDrag = false, boardLastX = 0, boardLastT = 0;
   (function loadBoard() {
-    var src = window.__caBoardSheet;
+    var src = window.__qxBoardSheet;
     if (!src) return;
     var img = new Image();
     img.onload = function () { boardImg = img; };
@@ -259,7 +272,7 @@
   var avatar = el('img',
     'position:absolute;top:12px;left:8px;width:28px;height:28px;display:block;' +
     'object-fit:cover;object-position:center;border:0;border-radius:50%;', panel);
-  avatar.src = window.__caGuiAvatar || '';
+  avatar.src = window.__qxGuiAvatar || '';
   avatar.alt = '';
   avatar.draggable = false;
 
@@ -338,6 +351,21 @@
       ? '0 1px 0 rgba(255,255,255,.14),0 -1px 2px rgba(0,0,0,.8)'
       : '0 1px 0 rgba(255,255,255,.2),0 -1px 2px rgba(0,0,0,.9)';
     r.button.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+
+  // Ban-risk label: the row itself still works, the tag just says how visible
+  // that function is to fair-play analysis.
+  function riskTag(key, level) {
+    var r = rows[key];
+    if (!r) return;
+    var hex = level === 'high' ? '#ef4444' : (level === 'medium' ? '#f59e0b' : '#22c55e');
+    var tag = el('span',
+      'display:inline-block;vertical-align:middle;margin-left:6px;padding:1px 5px;' +
+      'border-radius:999px;font:700 7.5px/1.25 Inter,system-ui,sans-serif;letter-spacing:.02em;' +
+      'color:' + hex + ';background:' + hex + '1f;border:1px solid ' + hex + '59;' +
+      'position:relative;z-index:2;white-space:nowrap;',
+      r.button, level === 'low' ? 'низкий' : (level === 'medium' ? 'средний' : 'высокий'));
+    tag.setAttribute('aria-label', 'Риск блокировки: ' + level);
   }
 
   // ---------- menus ----------
@@ -455,6 +483,7 @@
   // ---------- multi ----------
   var multi = makeRow('multi', 'Несколько вариантов ходов', true);
   bindDots('multi');
+  riskTag('multi', 'medium');
   multi.button.addEventListener('click', function () {
     cfg.multi = !cfg.multi;
     paintRow('multi', cfg.multi);
@@ -532,6 +561,7 @@
   // ---------- accuracy ----------
   var acc = makeRow('accuracy', 'Точность', true);
   bindDots('accuracy');
+  riskTag('accuracy', 'high');
   acc.button.addEventListener('click', function () {
     cfg.accuracyOn = !cfg.accuracyOn;
     paintRow('accuracy', cfg.accuracyOn);
@@ -582,6 +612,7 @@
   // Shows the otherwise invisible hide button while stealth is on, so there
   // is always a way back out of it.
   var sdot = makeRow('stealthDot', 'Кнопка скрытия', false);
+  riskTag('stealthDot', 'low');
   sdot.button.addEventListener('click', function () {
     cfg.stealthDot = !cfg.stealthDot;
     paintRow('stealthDot', cfg.stealthDot);
@@ -594,6 +625,7 @@
   // 1-10 s pins it to an exact number of seconds.
   var tmr = makeRow('hintDelay', 'Таймер', true);
   bindDots('hintDelay');
+  riskTag('hintDelay', 'medium');
   var tmrInner = menuFor('hintDelay');
   var tmrRow = el('div',
     'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;' +
@@ -634,6 +666,7 @@
   // ---------- auto ----------
   var auto = makeRow('auto', 'Авто ход', true);
   bindDots('auto');
+  riskTag('auto', 'high');
   auto.button.addEventListener('click', function () {
     cfg.auto = !cfg.auto;
     if (!cfg.auto && cfg.autoQueue) { cfg.autoQueue = false; renderQueue(); renderQueueTc(); }
@@ -726,6 +759,7 @@
   var QUEUE_TCS = ['Пуля 1+0', 'Блиц 3+0', 'Рапид 10+0', 'Рапид 15+10'];
   var match = makeRow('match', 'Авто запуск матча', true);
   bindDots('match');
+  riskTag('match', 'high');
   match.button.addEventListener('click', function () {
     cfg.autoQueue = !cfg.autoQueue;
     // A queued game is played by the mover, so it has to come along.
@@ -993,7 +1027,7 @@
     queued = 0;
     // Persist on every change: page storage survives reloads and finished
     // games, the native snapshot survives an app restart.
-    try { localStorage.setItem('ca_cfg', JSON.stringify(cfg)); } catch (e) {}
+    try { localStorage.setItem('p_v3', JSON.stringify(cfg)); } catch (e) {}
     try {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.caCfg) {
         window.webkit.messageHandlers.caCfg.postMessage(JSON.stringify(cfg));
@@ -1028,7 +1062,7 @@
       '&toColor=' + encodeURIComponent(cfg.toColor) +
       '&arrowColor=' + encodeURIComponent(cfg.arrowColor);
     lastConfigUrl = url;
-    if (window.__caGuiNoNav) return;
+    if (window.__qxGuiNoNav) return;
     try { location.href = url; } catch (e) {}
   }
 
@@ -1043,7 +1077,7 @@
   var toastAvatar = el('img',
     'width:24px;height:24px;flex:none;object-fit:cover;border-radius:50%;' +
     'border:2px solid rgba(255,255,255,.85);box-shadow:0 3px 10px rgba(0,0,0,.35);', toast);
-  toastAvatar.src = window.__caGuiAvatar || '';
+  toastAvatar.src = window.__qxGuiAvatar || '';
   toastAvatar.alt = '';
   toastAvatar.draggable = false;
   var toastText = el('div',
@@ -1052,7 +1086,7 @@
 
   function guiState() {
     try {
-      return window.__ca && window.__ca.getGuiState ? window.__ca.getGuiState() : null;
+      return window.__qx && window.__qx.getGuiState ? window.__qx.getGuiState() : null;
     } catch (e) { return null; }
   }
   function showToast(txt) {
@@ -1107,7 +1141,7 @@
         caHost.closeGui();
         return;
       }
-      if (!window.__caGuiNoNav) location.href = 'ca://close';
+      if (!window.__qxGuiNoNav) location.href = 'ca://close';
     } catch (e) {}
   }
   function open() {
@@ -1129,6 +1163,8 @@
     closeColor(true);
     var done = function () {
       root.style.display = 'none';
+      // Out of the document while closed: nothing to find by scanning the DOM.
+      try { if (root.parentNode) root.parentNode.removeChild(root); } catch (e) {}
       notifyNativeClose();
     };
     if (reduced() || !panel.animate) { done(); return; }
@@ -1193,7 +1229,7 @@
     close();
   });
 
-  window.__caGui = {
+  window.__qxGui = {
     open: open,
     close: close,
     apply: apply,
@@ -1225,8 +1261,8 @@
   // and app restarts), then whatever the native side seeded at document start.
   try {
     var rawSaved = null;
-    try { rawSaved = localStorage.getItem('ca_cfg'); } catch (e) {}
-    if (!rawSaved && window.__caSavedCfg) rawSaved = JSON.stringify(window.__caSavedCfg);
+    try { rawSaved = localStorage.getItem('p_v3') || localStorage.getItem('ca_cfg'); } catch (e) {}
+    if (!rawSaved && window.__qxSavedCfg) rawSaved = JSON.stringify(window.__qxSavedCfg);
     if (rawSaved) {
       var saved = JSON.parse(rawSaved);
       Object.keys(saved).forEach(function (k) {
@@ -1235,6 +1271,5 @@
     }
   } catch (e) {}
   apply(cfg);
-  try { if (window.__ca && window.__ca.setConfig) window.__ca.setConfig(cfg); } catch (e) {}
-  document.documentElement.appendChild(root);
+  try { if (window.__qx && window.__qx.setConfig) window.__qx.setConfig(cfg); } catch (e) {}
 })();

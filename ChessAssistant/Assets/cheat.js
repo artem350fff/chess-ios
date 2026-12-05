@@ -3,7 +3,7 @@
     'use strict';
     // No CFBridge, no __sf* globals. One neutral handle, attached to an engine
     // supplied by the host as a plain callback.
-    if (window.__ca) return;
+    if (window.__qx) return;
 
     // Both sites ship the same feature set here; only the DOM and the move
     // channel differ. The host app loads the matching site per build flavor.
@@ -28,8 +28,8 @@
         } catch (e) {}
         // Late injection (hook.js missed the page start): take the registry
         // from here, listeners bound before this point stay unreachable.
-        if (!window.__caHook && typeof window.__caHookInstall === 'function') {
-            try { window.__caHookInstall(); } catch (e) {}
+        if (!window.__qxHook && typeof window.__qxHookInstall === 'function') {
+            try { window.__qxHookInstall(); } catch (e) {}
         }
     }
 
@@ -40,11 +40,11 @@
     // lichess stamps the whole round payload (player color, opponent rating,
     // tournament id, starting FEN) into <script id="page-init-data"> and the
     // page module deletes it right after boot. The host shim copies it into
-    // window.__caRoundInit before that happens; this only parses the copy.
+    // window.__qxRoundInit before that happens; this only parses the copy.
     function roundData() {
         if (CF.__rd) return CF.__rd;
         try {
-            var raw = window.__caRoundInit;
+            var raw = window.__qxRoundInit;
             if (!raw) {
                 var s = document.getElementById('page-init-data');
                 if (s) raw = s.textContent;
@@ -139,7 +139,7 @@
             arrowColor: '#14B8A6'
         }
     };
-    window.__ca = CF;
+    window.__qx = CF;
 
     function status(t) {
         CF.status = t;
@@ -1243,7 +1243,7 @@
     // event never can. Returns false when the page has no listener for it, so
     // the caller can fall back to dispatching a real event.
     function callListeners(target, type, init) {
-        var reg = window.__caHook;
+        var reg = window.__qxHook;
         if (!reg || !target) return false;
         // Path from the target up to the window, as the browser walks it.
         var path = [target], n = target;
@@ -1641,15 +1641,32 @@
         return out;
     }
 
-    // Keep the clock gap inside 1-3 s: with no lead the move leaves at once,
-    // with a thin lead it only gets a token pause.
+    // Keep the clock gap inside 1-3 s: with no lead the move leaves quickly,
+    // with a thin lead it only gets a token pause. A human floor always stays
+    // in place, so a rushed move never lands on the opponent's heels.
+    var HUMAN_FLOOR_MS = 190;
+
     function clockClamp(delay) {
         var c = inGameClocks();
-        if (c.my === null || c.opp === null) return delay;
+        if (c.my === null || c.opp === null) return Math.max(delay, HUMAN_FLOOR_MS);
         var gap = c.my - c.opp;
-        if (gap < 1) return Math.min(delay, 80);
-        if (gap < 3) return Math.min(delay, 450);
-        return delay;
+        if (gap < 1) return Math.max(HUMAN_FLOOR_MS, Math.min(delay, 280));
+        if (gap < 3) return Math.max(HUMAN_FLOOR_MS, Math.min(delay, 650));
+        return Math.max(delay, HUMAN_FLOOR_MS);
+    }
+
+    // Occasional hesitation and the rare long think are what a hand looks
+    // like. Fixed pauses are the loudest possible fingerprint.
+    function humanize(delay) {
+        if (!CF.config.auto) return delay;
+        var out = delay;
+        if (Math.random() < 0.12) out += 900 + Math.random() * 2600;
+        var n = CF.moveCount | 0;
+        if (n >= (CF.longPauseAt || 0)) {
+            CF.longPauseAt = n + 6 + Math.floor(Math.random() * 9);
+            out += 2200 + Math.random() * 4800;
+        }
+        return out;
     }
 
     function scheduleAuto(fen, mv, delay) {
@@ -1663,7 +1680,7 @@
         CF.autoFen = fen;
         CF.autoMv = mv;
         CF.autoSetAt = Date.now();
-        delay = clockClamp(delay);
+        delay = humanize(clockClamp(delay));
         CF.autoDue = CF.autoSetAt + delay;
         // Mode 3: fire when the on-screen countdown reaches 0, i.e. one second
         // before the stored deadline that the display is aligned to.
@@ -1714,7 +1731,7 @@
         var bullet = bulletOn();
         // Reaction before the hand starts moving. Jittered independently of
         // the engine result, so pointerdown does not land 0 ms after bestmove.
-        var pre = 15 + Math.random() * (bullet ? 70 : 160);
+        var pre = HUMAN_FLOOR_MS + Math.random() * (bullet ? 190 : 330);
         CF.autoBusy = true;
         // A full human drag can run ~2 s with the settle and overshoot; bullet
         // drags finish in ~0.2 s, so a dropped move is retried much sooner.
@@ -2951,7 +2968,10 @@
                 status('Авто-партии: партия окончена'); return;
             }
             // A navigation after a confirmed result, never in an active game.
-            CF.queueAt = now + 8000;
+            // Random break between games: back-to-back instant re-queues are a
+            // pattern no human shows.
+            CF.queueAt = now + 20000 + Math.random() * 50000;
+            status('Авто-партии: пауза');
             location.href = 'https://www.chess.com/play/online'; return;
         }
         var path = location.pathname;

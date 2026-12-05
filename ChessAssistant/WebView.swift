@@ -60,7 +60,7 @@ struct WebView: UIViewRepresentable {
         // a fresh launch never flashes the defaults.
         let seeded = UserDefaults.standard.string(forKey: "ca_saved_cfg") ?? "null"
         contentController.addUserScript(WKUserScript(
-            source: "window.__caSavedCfg = \(seeded);",
+            source: "window.__qxSavedCfg = \(seeded);",
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
@@ -80,8 +80,8 @@ struct WebView: UIViewRepresentable {
         let bridgeJS = """
         (function() {
             function attach() {
-                if (window.__ca && typeof window.__ca.attachEngine === 'function') {
-                    window.__ca.attachEngine(function(cmd) {
+                if (window.__qx && typeof window.__qx.attachEngine === 'function') {
+                    window.__qx.attachEngine(function(cmd) {
                         var text = (cmd && typeof cmd === 'object' && typeof cmd.data === 'string') ? cmd.data : String(cmd);
                         if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.sfIn) {
                             window.webkit.messageHandlers.sfIn.postMessage(text);
@@ -136,10 +136,10 @@ struct WebView: UIViewRepresentable {
             context.coordinator.lastMenuTrigger = menuTrigger
             let js = """
             (function(){
-                if (!window.__caGui) return;
-                var st = window.__caGui.state && window.__caGui.state();
-                if (st && st.visible) { window.__caGui.close(); }
-                else { window.__caGui.open(); }
+                if (!window.__qxGui) return;
+                var st = window.__qxGui.state && window.__qxGui.state();
+                if (st && st.visible) { window.__qxGui.close(); }
+                else { window.__qxGui.open(); }
             })();
             """
             uiView.evaluateJavaScript(js, completionHandler: nil)
@@ -153,8 +153,8 @@ struct WebView: UIViewRepresentable {
             let flag = stealth ? "true" : "false"
             let js = """
             (function(){
-                if (window.__ca && window.__ca.setStealth) window.__ca.setStealth(\(flag));
-                if (window.__caGui && window.__caGui.close && \(flag)) window.__caGui.close();
+                if (window.__qx && window.__qx.setStealth) window.__qx.setStealth(\(flag));
+                if (window.__qxGui && window.__qxGui.close && \(flag)) window.__qxGui.close();
             })();
             """
             uiView.evaluateJavaScript(js, completionHandler: nil)
@@ -251,7 +251,7 @@ struct WebView: UIViewRepresentable {
                     guard let wv = self?.mainWebView,
                           let data = try? JSONSerialization.data(withJSONObject: [line]),
                           let jsonArr = String(data: data, encoding: .utf8) else { return }
-                    wv.evaluateJavaScript("window.__ca && window.__ca.onEngineLine(\(jsonArr)[0]);", completionHandler: nil)
+                    wv.evaluateJavaScript("window.__qx && window.__qx.onEngineLine(\(jsonArr)[0]);", completionHandler: nil)
                 }
             }
         }
@@ -311,16 +311,16 @@ struct WebView: UIViewRepresentable {
             guard let wv = mainWebView else { return }
             let js = """
             (function(){
-                var guiCfg = (window.__caGui && window.__caGui.state) ? window.__caGui.state().cfg : null;
-                if (guiCfg && window.__ca && window.__ca.setConfig) {
+                var guiCfg = (window.__qxGui && window.__qxGui.state) ? window.__qxGui.state().cfg : null;
+                if (guiCfg && window.__qx && window.__qx.setConfig) {
                     var s = JSON.stringify(guiCfg);
-                    if (s !== window.__caLastGuiCfg) {
-                        window.__caLastGuiCfg = s;
-                        window.__ca.setConfig(guiCfg);
+                    if (s !== window.__qxLastGuiCfg) {
+                        window.__qxLastGuiCfg = s;
+                        window.__qx.setConfig(guiCfg);
                     }
                 }
-                var hint = (window.__ca && window.__ca.getHintState) ? window.__ca.getHintState() : null;
-                var st = !window.__ca ? 'no __ca' : (!window.__ca.engineSend ? 'no eng' : (window.__ca.getGuiState ? window.__ca.getGuiState().status : 'ok'));
+                var hint = (window.__qx && window.__qx.getHintState) ? window.__qx.getHintState() : null;
+                var st = !window.__qx ? 'no __qx' : (!window.__qx.engineSend ? 'no eng' : (window.__qx.getGuiState ? window.__qx.getGuiState().status : 'ok'));
                 return JSON.stringify({ guiCfg: guiCfg, hint: hint, st: st });
             })();
             """
@@ -458,7 +458,7 @@ struct WebView: UIViewRepresentable {
                         // uses, and a restart has to bring it back even if the
                         // page never answers another poll.
                         UserDefaults.standard.set(json, forKey: self.savedCfgKey)
-                        webView.evaluateJavaScript("window.__ca && window.__ca.setConfig(\(json));", completionHandler: nil)
+                        webView.evaluateJavaScript("window.__qx && window.__qx.setConfig(\(json));", completionHandler: nil)
                     }
                 }
                 decisionHandler(.cancel)
@@ -471,16 +471,16 @@ struct WebView: UIViewRepresentable {
             let restoreJS = """
             (function(){
                 function push() {
-                    if (window.__caRestored) return true;
+                    if (window.__qxRestored) return true;
                     // The page scripts land at document end; if this runs first
                     // there is nothing to talk to yet, so wait instead of
                     // burning the one-shot flag.
-                    if (!window.__caGui && !window.__ca) return false;
-                    window.__caRestored = true;
+                    if (!window.__qxGui && !window.__qx) return false;
+                    window.__qxRestored = true;
                     var c = \(json);
-                    window.__caLastGuiCfg = JSON.stringify(c);
-                    if (window.__caGui && window.__caGui.apply) window.__caGui.apply(c);
-                    if (window.__ca && window.__ca.setConfig) window.__ca.setConfig(c);
+                    window.__qxLastGuiCfg = JSON.stringify(c);
+                    if (window.__qxGui && window.__qxGui.apply) window.__qxGui.apply(c);
+                    if (window.__qx && window.__qx.setConfig) window.__qx.setConfig(c);
                     return true;
                 }
                 if (push()) return;
