@@ -241,7 +241,12 @@ struct ContentView: View {
                                 },
                                 alignment: .center
                             )
-                            .gesture(
+                            .onTapGesture(count: 2) {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    isStealth.toggle()
+                                }
+                            }
+                            .simultaneousGesture(
                                 DragGesture(minimumDistance: 0)
                                     .onChanged { _ in
                                         if stealthPressAt == nil {
@@ -252,14 +257,8 @@ struct ContentView: View {
                                         }
                                     }
                                     .onEnded { _ in
-                                        let held = stealthPressAt.map { Date().timeIntervalSince($0) } ?? 0
                                         stealthPressAt = nil
                                         stealthPeek = false
-                                        if held < 0.22 {
-                                            withAnimation(.easeInOut(duration: 0.18)) {
-                                                isStealth.toggle()
-                                            }
-                                        }
                                     }
                             )
                     }
