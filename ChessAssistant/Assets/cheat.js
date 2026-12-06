@@ -268,7 +268,7 @@
             }
         }
         if (typeof c.hintDelay === 'number') {
-            var hd = Math.max(0, Math.min(10, Math.round(c.hintDelay)));
+            var hd = Math.max(0, Math.min(11, Math.round(c.hintDelay)));
             CF.config.hintDelay = hd;
         }
         if (typeof c.opening === 'string' && c.opening !== CF.config.opening) {
@@ -1092,6 +1092,27 @@
         }
     };
 
+    function parseClockMs(el) {
+        if (!el) return -1;
+        var t = (el.textContent || '').trim();
+        var m = t.match(/^(\d+):(\d+(?:\.\d+)?)$/);
+        if (m) return (parseInt(m[1], 10) * 60 + parseFloat(m[2])) * 1000;
+        var s = t.match(/^(\d+(?:\.\d+)?)$/);
+        if (s) return parseFloat(s[1]) * 1000;
+        return -1;
+    }
+
+    function matchOpponentDelayMs() {
+        var topEl = document.querySelector('.clock-top .clock-time-monospace, .player-top .clock-time-monospace, .clock-top, .player-top .clock-component');
+        var botEl = document.querySelector('.clock-bottom .clock-time-monospace, .player-bottom .clock-time-monospace, .clock-bottom, .player-bottom .clock-component');
+        var oppMs = parseClockMs(topEl);
+        var ourMs = parseClockMs(botEl);
+        if (oppMs > 0 && ourMs > oppMs) {
+            return Math.max(400, Math.round(ourMs - oppMs));
+        }
+        return 400;
+    }
+
     function engineReady() {
         return typeof CF.engineSend === 'function';
     }
@@ -1143,7 +1164,13 @@
         CF.complexity = features.complexity;
         CF.moveKind = features.kind;
         var mode = CF.config.autoMode | 0;
-        var fixed = (CF.config.hintDelay | 0) * 1000;
+        var hd = CF.config.hintDelay | 0;
+        if (hd === 11) {
+            CF.bestDelayMs = matchOpponentDelayMs();
+            CF.moveKind = 'Соперник';
+            return;
+        }
+        var fixed = hd * 1000;
         if (fixed > 0) {
             // Timer value picked in the settings panel: the countdown always
             // runs exactly this long, whatever the speed mode is.
@@ -1929,7 +1956,9 @@
                 ? 1000 + Math.random() * 200
                 : 320 + Math.random() * 330;
         }
-        if ((CF.config.hintDelay | 0) > 0) preDelay = (CF.config.hintDelay | 0) * 1000;
+        var hdPre = CF.config.hintDelay | 0;
+        if (hdPre === 11) preDelay = matchOpponentDelayMs();
+        else if (hdPre > 0) preDelay = hdPre * 1000;
         CF.autoDue = CF.analyzeAt + preDelay;
         cmd('stop');
         // MultiPV is a search option, so it may only change between searches.

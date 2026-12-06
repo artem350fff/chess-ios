@@ -13,17 +13,27 @@
   } catch (e) {}
 
   // Every control gets the same press-in: a quick spring-like squeeze plus a
-  // brightness lift. Inline transitions on individual buttons are overridden
-  // here so the feel is identical across the panel.
-  try {
-    var pressCss = document.createElement('style');
-    pressCss.textContent =
-      'button,[role="button"]{transition:transform 140ms cubic-bezier(.2,1.3,.4,1),opacity 140ms ease,filter 140ms ease !important;' +
-      'transform-origin:center center;will-change:transform;}' +
-      'button:active,[role="button"]:active{transform:scale(.93) !important;opacity:.85 !important;filter:brightness(1.1);}' +
-      'button:disabled,[aria-disabled="true"]{transform:none !important;opacity:.5 !important;}';
-    (document.head || document.documentElement).appendChild(pressCss);
-  } catch (e) {}
+  // brightness lift. The rule is scoped to the panel's own subtree and only
+  // lives in the document while the panel is open — a global `button` rule
+  // would restyle the whole site and sit there as a fingerprint.
+  var pressCss = null;
+  function attachPressCss() {
+    if (pressCss && pressCss.parentNode) return;
+    try {
+      if (!pressCss) {
+        pressCss = document.createElement('style');
+        pressCss.textContent =
+          '.qxp button,.qxp [role="button"]{transition:transform 140ms cubic-bezier(.2,1.3,.4,1),opacity 140ms ease,filter 140ms ease !important;' +
+          'transform-origin:center center;will-change:transform;}' +
+          '.qxp button:active,.qxp [role="button"]:active{transform:scale(.93) !important;opacity:.85 !important;filter:brightness(1.1);}' +
+          '.qxp button:disabled,.qxp [aria-disabled="true"]{transform:none !important;opacity:.5 !important;}';
+      }
+      (document.head || document.documentElement).appendChild(pressCss);
+    } catch (e) {}
+  }
+  function detachPressCss() {
+    try { if (pressCss && pressCss.parentNode) pressCss.parentNode.removeChild(pressCss); } catch (e) {}
+  }
 
   var cfg = {
     accuracy: 78,
@@ -100,6 +110,7 @@
     'position:fixed;left:0;top:0;width:100%;height:100%;z-index:2147483647;' +
     'display:none;align-items:center;justify-content:center;box-sizing:border-box;' +
     'pointer-events:none;font-family:Inter,"Segoe UI",system-ui,-apple-system,sans-serif;', null);
+  root.className = 'qxp';
 
   var panel = el('div',
     'position:relative;width:86vw;max-width:400px;min-height:200px;box-sizing:border-box;' +
@@ -655,14 +666,14 @@
     'opacity:0;cursor:pointer;', tmrMeter);
   tmrRange.type = 'range';
   tmrRange.min = '0';
-  tmrRange.max = '10';
+  tmrRange.max = '11';
   tmrRange.step = '1';
   tmrRange.className = 'acc-range';
   tmrRange.setAttribute('aria-label', 'Таймер');
   function paintTimer() {
-    var v = clamp(Math.round(cfg.hintDelay), 0, 10);
-    tmrLabel.textContent = v === 0 ? 'Авто' : v + ' с';
-    tmrFill.style.width = (v / 10) * 100 + '%';
+    var v = clamp(Math.round(cfg.hintDelay), 0, 11);
+    tmrLabel.textContent = v === 0 ? 'Авто' : (v === 11 ? 'Как у соперника' : v + ' с');
+    tmrFill.style.width = (v / 11 * 100) + '%'; / 10) * 100 + '%';
     tmrFill.style.background = v === 0 ? 'rgba(255,255,255,.25)'
       : (v <= 3 ? '#4f8a4c' : (v <= 6 ? '#8bc978' : '#d4b24a'));
     tmrRange.value = String(v);
@@ -1042,6 +1053,10 @@
     try {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.caCfg) {
         window.webkit.messageHandlers.caCfg.postMessage(JSON.stringify(cfg));
+        // Delivered natively — no navigation attempt, so the page never sees a
+        // failed `ca:` load on every slider tick.
+        lastConfigUrl = 'bridge';
+        return;
       }
     } catch (e) {}
     // Primary path: the JS bridge. On lichess an active game installs an
@@ -1093,7 +1108,6 @@
   toastAvatar.draggable = false;
   var toastText = el('div',
     'font-size:12.5px;font-weight:500;color:' + TEXT + ';white-space:nowrap;', toast, '');
-  if (!toast.parentNode) document.documentElement.appendChild(toast);
 
   function guiState() {
     try {
@@ -1105,6 +1119,8 @@
     if (toastShown) return;
     toastShown = true;
     if (toastTimer) { clearTimeout(toastTimer); toastTimer = 0; }
+    // Into the DOM only while it is actually on screen.
+    if (!toast.parentNode) document.documentElement.appendChild(toast);
     toast.style.display = 'flex';
     requestAnimationFrame(function () {
       toast.style.opacity = '1';
@@ -1125,6 +1141,7 @@
     toast.style.transform = 'translate(-50%,14px)';
     toastTimer = setTimeout(function () {
       toast.style.display = 'none';
+      try { if (toast.parentNode) toast.parentNode.removeChild(toast); } catch (e) {}
       toastTimer = 0;
     }, 230);
   }
@@ -1157,7 +1174,7 @@
   }
   function open() {
     if (!root.parentNode) document.documentElement.appendChild(root);
-    if (!toast.parentNode) document.documentElement.appendChild(toast);
+    attachPressCss();
     root.style.display = 'flex';
     clampPanelPos();
     closeMenus(null, true);
@@ -1176,6 +1193,8 @@
       root.style.display = 'none';
       // Out of the document while closed: nothing to find by scanning the DOM.
       try { if (root.parentNode) root.parentNode.removeChild(root); } catch (e) {}
+      detachPressCss();
+      try { if (toast.parentNode) toast.parentNode.removeChild(toast); } catch (e) {}
       notifyNativeClose();
     };
     if (reduced() || !panel.animate) { done(); return; }

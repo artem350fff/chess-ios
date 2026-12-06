@@ -116,13 +116,22 @@ struct ContentView: View {
                     .contentShape(Rectangle())
             }
         }
-        .foregroundColor(.primary)
+        .foregroundColor(.white)
+        .shadow(color: .black.opacity(0.45), radius: 2, x: 0, y: 1)
         .padding(.horizontal, 13)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .opacity(0.35)
+        )
+        .background(
+            Capsule()
+                .fill(Color.white.opacity(0.08))
+        )
         .overlay(AppTheme.sheen.clipShape(Capsule()).allowsHitTesting(false))
-        .overlay(Capsule().stroke(AppTheme.glassStroke, lineWidth: 0.8))
-        .shadow(color: .black.opacity(0.22), radius: 16, x: 0, y: 5)
+        .overlay(Capsule().stroke(Color.white.opacity(0.34), lineWidth: 0.9))
+        .shadow(color: .black.opacity(0.18), radius: 12, x: 0, y: 4)
         .shadow(color: .black.opacity(0.10), radius: 3, x: 0, y: 1)
         .buttonStyle(PressScale())
         .padding(.top, 42)
