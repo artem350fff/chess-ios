@@ -84,10 +84,18 @@ struct HintOverlayView: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 4)
                         .fill(Color(hex: fromColorHex).opacity(0.18))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(Color(hex: fromColorHex).opacity(0.85), lineWidth: 3.5)
+                        )
                         .frame(width: max(4, fRect.width - 2), height: max(4, fRect.height - 2))
                         .position(x: fRect.midX, y: fRect.midY)
                     RoundedRectangle(cornerRadius: 4)
                         .fill(Color(hex: toColorHex).opacity(0.18))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(Color(hex: toColorHex).opacity(0.85), lineWidth: 3.5)
+                        )
                         .frame(width: max(4, tRect.width - 2), height: max(4, tRect.height - 2))
                         .position(x: tRect.midX, y: tRect.midY)
                 }
