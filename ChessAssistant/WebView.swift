@@ -1,5 +1,6 @@
 // ChessAssistant/WebView.swift
 import SwiftUI
+import UIKit
 import WebKit
 
 struct WebView: UIViewRepresentable {
@@ -105,7 +106,11 @@ struct WebView: UIViewRepresentable {
         ))
 
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        // The UA follows the OS actually running: a hard-coded version drifts
+        // away from what the device reports elsewhere and becomes a tell.
+        let osVersion = UIDevice.current.systemVersion.replacingOccurrences(of: ".", with: "_")
+        let majorVersion = String(UIDevice.current.systemVersion.split(separator: ".").first ?? "17")
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS \(osVersion) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(majorVersion).0 Mobile/15E148 Safari/604.1"
         // Never let the web area fall back to the black "under page" colour.
         // In dark mode WKWebView paints black whenever the page has not painted
         // yet or its WebContent process died, which is what looked like a black
