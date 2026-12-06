@@ -76,6 +76,7 @@ struct ContentView: View {
     @State private var debugStatus = ""
     @State private var isStealth = false
     @State private var stealthPeek = false
+    @State private var stealthPressAt: Date?
     @State private var showStealthDot = true
 
     private var evalTint: Color {
@@ -240,21 +241,25 @@ struct ContentView: View {
                                 },
                                 alignment: .center
                             )
-                            .onTapGesture {
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    isStealth.toggle()
-                                }
-                            }
-                            .simultaneousGesture(
-                                LongPressGesture(minimumDuration: 0.2)
-                                    .sequenced(before: DragGesture(minimumDistance: 0))
-                                    .onChanged { value in
-                                        if case .second(true, _) = value, isStealth {
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { _ in
+                                        if stealthPressAt == nil {
+                                            stealthPressAt = Date()
+                                        }
+                                        if isStealth, let t = stealthPressAt, Date().timeIntervalSince(t) >= 0.15 {
                                             stealthPeek = true
                                         }
                                     }
                                     .onEnded { _ in
+                                        let held = stealthPressAt.map { Date().timeIntervalSince($0) } ?? 0
+                                        stealthPressAt = nil
                                         stealthPeek = false
+                                        if held < 0.22 {
+                                            withAnimation(.easeInOut(duration: 0.18)) {
+                                                isStealth.toggle()
+                                            }
+                                        }
                                     }
                             )
                     }
