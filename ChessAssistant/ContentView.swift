@@ -74,10 +74,10 @@ struct ContentView: View {
     @State private var evalText: String = "0.0"
     @State private var autoActive = false
     @State private var debugStatus = ""
-    @State private var isStealth = false
+    @State private var isStealth = true
     @State private var stealthPeek = false
     @State private var stealthPressAt: Date?
-    @State private var showStealthDot = true
+    @State private var showStealthDot = false
 
     private var evalTint: Color {
         if evalText.hasPrefix("-") { return AppTheme.bad }
