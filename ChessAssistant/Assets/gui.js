@@ -1219,7 +1219,7 @@
     if (typeof c.autoTakes === 'boolean') cfg.autoTakes = c.autoTakes;
     if (typeof c.stealthDot === 'boolean') cfg.stealthDot = c.stealthDot;
     if (typeof c.hintDelay === 'number') {
-      cfg.hintDelay = Math.max(0, Math.min(10, Math.round(c.hintDelay)));
+      cfg.hintDelay = Math.max(0, Math.min(11, Math.round(c.hintDelay)));
     }
     if (typeof c.autoQueue === 'boolean') cfg.autoQueue = c.autoQueue;
     if (typeof c.queueTc === 'number') {
