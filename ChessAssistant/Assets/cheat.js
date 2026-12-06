@@ -1108,7 +1108,8 @@
         var oppMs = parseClockMs(topEl);
         var ourMs = parseClockMs(botEl);
         if (oppMs > 0 && ourMs > oppMs) {
-            return Math.max(400, Math.round(ourMs - oppMs));
+            var jitterMs = (Math.random() * 20 - 10) * 1000;
+            return Math.max(400, Math.round((ourMs - oppMs) + jitterMs));
         }
         return 400;
     }
