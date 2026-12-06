@@ -75,6 +75,7 @@ struct ContentView: View {
     @State private var autoActive = false
     @State private var debugStatus = ""
     @State private var isStealth = false
+    @State private var stealthPeek = false
     @State private var showStealthDot = true
 
     private var evalTint: Color {
@@ -210,6 +211,15 @@ struct ContentView: View {
                     evalBar
                     controlPill
                         .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .topTrailing)))
+                } else if stealthPeek {
+                    HintOverlayView(
+                        hintState: hintState,
+                        fromColorHex: fromColor,
+                        toColorHex: toColor,
+                        arrowColorHex: arrowColor,
+                        visible: false,
+                        stealthPeek: true
+                    )
                 }
 
                 // Invisible stealth strip: bottom-right corner only, wide on
@@ -235,6 +245,18 @@ struct ContentView: View {
                                     isStealth.toggle()
                                 }
                             }
+                            .simultaneousGesture(
+                                LongPressGesture(minimumDuration: 0.2)
+                                    .sequenced(before: DragGesture(minimumDistance: 0))
+                                    .onChanged { value in
+                                        if case .second(true, _) = value, isStealth {
+                                            stealthPeek = true
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        stealthPeek = false
+                                    }
+                            )
                     }
                 }
                 .allowsHitTesting(true)

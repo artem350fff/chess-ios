@@ -44,6 +44,7 @@ struct HintOverlayView: View {
     let toColorHex: String
     let arrowColorHex: String
     let visible: Bool
+    var stealthPeek: Bool = false
 
     private static let variantPalette = [
         "#14B8A6", // 0: Teal (main fallback)
@@ -65,7 +66,32 @@ struct HintOverlayView: View {
 
     var body: some View {
         GeometryReader { geo in
-            if visible, let state = hintState, state.viewW > 10, state.viewH > 10, !state.arrows.isEmpty {
+            if !visible && stealthPeek, let state = hintState, state.viewW > 10, state.viewH > 10, let first = state.arrows.first {
+                let sx = geo.size.width / state.viewW
+                let sy = geo.size.height / state.viewH
+                let fRect = CGRect(
+                    x: (first.from.x - state.ox) * sx,
+                    y: (first.from.y - state.oy) * sy,
+                    width: first.from.w * sx,
+                    height: first.from.h * sy
+                )
+                let tRect = CGRect(
+                    x: (first.to.x - state.ox) * sx,
+                    y: (first.to.y - state.oy) * sy,
+                    width: first.to.w * sx,
+                    height: first.to.h * sy
+                )
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color(hex: fromColorHex).opacity(0.11))
+                        .frame(width: max(4, fRect.width - 2), height: max(4, fRect.height - 2))
+                        .position(x: fRect.midX, y: fRect.midY)
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color(hex: toColorHex).opacity(0.11))
+                        .frame(width: max(4, tRect.width - 2), height: max(4, tRect.height - 2))
+                        .position(x: tRect.midX, y: tRect.midY)
+                }
+            } else if visible, let state = hintState, state.viewW > 10, state.viewH > 10, !state.arrows.isEmpty {
                 let sx = geo.size.width / state.viewW
                 let sy = geo.size.height / state.viewH
                 // Red while the countdown is still running, green once it
