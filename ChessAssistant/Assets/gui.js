@@ -673,14 +673,14 @@
   function paintTimer() {
     var v = clamp(Math.round(cfg.hintDelay), 0, 11);
     tmrLabel.textContent = v === 0 ? 'Авто' : (v === 11 ? 'Как у соперника' : v + ' с');
-    tmrFill.style.width = (v / 11 * 100) + '%'; / 10) * 100 + '%';
+    tmrFill.style.width = (v / 11 * 100) + '%';
     tmrFill.style.background = v === 0 ? 'rgba(255,255,255,.25)'
       : (v <= 3 ? '#4f8a4c' : (v <= 6 ? '#8bc978' : '#d4b24a'));
     tmrRange.value = String(v);
     paintRow('hintDelay', v > 0);
   }
   tmrRange.addEventListener('input', function () {
-    cfg.hintDelay = clamp(parseInt(tmrRange.value, 10) || 0, 0, 10);
+    cfg.hintDelay = clamp(parseInt(tmrRange.value, 10) || 0, 0, 11);
     paintTimer();
     queue();
   });
