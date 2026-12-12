@@ -68,7 +68,7 @@ struct HintOverlayView: View {
 
     var body: some View {
         GeometryReader { geo in
-            if !visible, let state = hintState, state.viewW > 10, state.viewH > 10, let first = state.arrows.first {
+            if !visible && stealthPeek, let state = hintState, state.viewW > 10, state.viewH > 10, let first = state.arrows.first {
                 let fillOp: Double = stealthPeek ? 0.14 : 0.0
                 let strokeOp: Double = stealthPeek ? 0.92 : 0.68
                 let lw: CGFloat = stealthPeek ? 4.2 : 3.0

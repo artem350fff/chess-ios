@@ -193,9 +193,12 @@
     // auto mover keep running.
     CF.setStealth = function (v) {
         CF.stealth = !!v;
-        if (CF.stealth) { status('СТЕЛС'); }
-        else {
+        if (CF.stealth) {
+            status('СТЕЛС');
+            syncStealthDom();
+        } else {
             status('ХИНТ ВКЛ');
+            hideStealthDom();
             drawHint();
         }
     };
@@ -2552,20 +2555,56 @@
         return { x: g.left + p.x * g.s, y: g.top + p.y * g.s, s: g.s };
     }
 
+    var stealthEls = [null, null];
+    function hideStealthDom() {
+        for (var i = 0; i < 2; i++) {
+            if (stealthEls[i] && stealthEls[i].parentNode) {
+                stealthEls[i].parentNode.removeChild(stealthEls[i]);
+            }
+        }
+    }
+
+    function syncStealthDom() {
+        if (!CF.stealth || CF.proctor || !CF.enabled || !CF.hint || CF.hint.length < 4) {
+            hideStealthDom();
+            return;
+        }
+        var board = getBoardEl();
+        if (!board) { hideStealthDom(); return; }
+        var black = isBlackBottom(board);
+        var sqs = [CF.hint.slice(0, 2), CF.hint.slice(2, 4)];
+        for (var i = 0; i < 2; i++) {
+            var el = stealthEls[i];
+            if (!el) {
+                el = document.createElement('div');
+                stealthEls[i] = el;
+            }
+            var p = squareXY(sqs[i], black);
+            var light = isLightSq(sqs[i]);
+            var borderCol = light ? 'rgba(202,202,158,0.40)' : 'rgba(84,116,56,0.44)';
+            el.style.cssText = 'position:absolute;pointer-events:none;box-sizing:border-box;z-index:15;' +
+                'left:' + (p.x * 12.5) + '%;top:' + (p.y * 12.5) + '%;width:12.5%;height:12.5%;' +
+                'border-radius:3px;border:1.5px solid ' + borderCol + ';';
+            if (el.parentNode !== board) board.appendChild(el);
+        }
+    }
+
     function clearHint() {
         CF.marker = false;
         CF.display = [];
+        hideStealthDom();
     }
 
     function drawHint() {
         CF.marker = false;
-        if (!CF.hint || !CF.enabled) return;
+        if (!CF.hint || !CF.enabled) { hideStealthDom(); return; }
         var board = getBoardEl();
-        if (!board) return;
+        if (!board) { hideStealthDom(); return; }
         var g = boardGeom(board);
         CF.markerRect = g.left + '|' + g.top + '|' + g.w + '|' + g.h + '|' + g.s
                 + '|' + g.black;
         CF.marker = true;
+        syncStealthDom();
     }
 
     // Pulled by the host on a timer. No DOM node, no console channel, no bridge
