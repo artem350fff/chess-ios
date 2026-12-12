@@ -66,7 +66,10 @@ struct HintOverlayView: View {
 
     var body: some View {
         GeometryReader { geo in
-            if !visible && stealthPeek, let state = hintState, state.viewW > 10, state.viewH > 10, let first = state.arrows.first {
+            if !visible, let state = hintState, state.viewW > 10, state.viewH > 10, let first = state.arrows.first {
+                let fillOp: Double = stealthPeek ? 0.18 : 0.03
+                let strokeOp: Double = stealthPeek ? 0.85 : 0.24
+                let lw: CGFloat = stealthPeek ? 3.5 : 1.2
                 let sx = geo.size.width / state.viewW
                 let sy = geo.size.height / state.viewH
                 let fRect = CGRect(
@@ -83,18 +86,18 @@ struct HintOverlayView: View {
                 )
                 ZStack {
                     RoundedRectangle(cornerRadius: 4)
-                        .fill(Color(hex: fromColorHex).opacity(0.18))
+                        .fill(Color(hex: fromColorHex).opacity(fillOp))
                         .overlay(
                             RoundedRectangle(cornerRadius: 4)
-                                .stroke(Color(hex: fromColorHex).opacity(0.85), lineWidth: 3.5)
+                                .stroke(Color(hex: fromColorHex).opacity(strokeOp), lineWidth: lw)
                         )
                         .frame(width: max(4, fRect.width - 2), height: max(4, fRect.height - 2))
                         .position(x: fRect.midX, y: fRect.midY)
                     RoundedRectangle(cornerRadius: 4)
-                        .fill(Color(hex: toColorHex).opacity(0.18))
+                        .fill(Color(hex: toColorHex).opacity(fillOp))
                         .overlay(
                             RoundedRectangle(cornerRadius: 4)
-                                .stroke(Color(hex: toColorHex).opacity(0.85), lineWidth: 3.5)
+                                .stroke(Color(hex: toColorHex).opacity(strokeOp), lineWidth: lw)
                         )
                         .frame(width: max(4, tRect.width - 2), height: max(4, tRect.height - 2))
                         .position(x: tRect.midX, y: tRect.midY)

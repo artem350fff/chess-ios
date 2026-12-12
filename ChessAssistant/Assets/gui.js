@@ -1115,6 +1115,10 @@
     } catch (e) { return null; }
   }
   function showToast(txt) {
+    if (window.__qx && window.__qx.stealth) {
+      if (toastShown) hideToast();
+      return;
+    }
     if (toastText.textContent !== txt) toastText.textContent = txt;
     if (toastShown) return;
     toastShown = true;

@@ -199,28 +199,19 @@ struct ContentView: View {
                     stealth: isStealth
                 )
 
-                if !isStealth {
-                    HintOverlayView(
-                        hintState: hintState,
-                        fromColorHex: fromColor,
-                        toColorHex: toColor,
-                        arrowColorHex: arrowColor,
-                        visible: true
-                    )
-                    .transition(.opacity)
+                HintOverlayView(
+                    hintState: hintState,
+                    fromColorHex: fromColor,
+                    toColorHex: toColor,
+                    arrowColorHex: arrowColor,
+                    visible: !isStealth,
+                    stealthPeek: stealthPeek
+                )
 
+                if !isStealth {
                     evalBar
                     controlPill
                         .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .topTrailing)))
-                } else if stealthPeek {
-                    HintOverlayView(
-                        hintState: hintState,
-                        fromColorHex: fromColor,
-                        toColorHex: toColor,
-                        arrowColorHex: arrowColor,
-                        visible: false,
-                        stealthPeek: true
-                    )
                 }
 
                 // Invisible stealth strip: bottom-right corner only, wide on
