@@ -116,7 +116,7 @@
         awayMs: 0,
         awayCount: 0,
         proctor: false,
-        stealth: false,
+        stealth: true,
         config: {
             accuracy: 78,
             accuracyOn: false,
