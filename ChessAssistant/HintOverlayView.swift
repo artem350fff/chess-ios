@@ -15,6 +15,8 @@ struct HintArrow: Equatable, Identifiable {
     let mv: String
     let label: String
     let main: Bool
+    var fromLight: Bool = false
+    var toLight: Bool = false
 
     var id: String { "\(index)-\(main)-\(mv)-\(label)" }
 
@@ -67,9 +69,11 @@ struct HintOverlayView: View {
     var body: some View {
         GeometryReader { geo in
             if !visible, let state = hintState, state.viewW > 10, state.viewH > 10, let first = state.arrows.first {
-                let fillOp: Double = stealthPeek ? 0.18 : 0.03
-                let strokeOp: Double = stealthPeek ? 0.85 : 0.24
-                let lw: CGFloat = stealthPeek ? 3.5 : 1.2
+                let fillOp: Double = stealthPeek ? 0.14 : 0.0
+                let strokeOp: Double = stealthPeek ? 0.92 : 0.68
+                let lw: CGFloat = stealthPeek ? 4.2 : 3.0
+                let fromCol = first.fromLight ? Color(hex: "#C5C59A") : Color(hex: "#4B6B30")
+                let toCol = first.toLight ? Color(hex: "#C5C59A") : Color(hex: "#4B6B30")
                 let sx = geo.size.width / state.viewW
                 let sy = geo.size.height / state.viewH
                 let fRect = CGRect(
@@ -85,19 +89,19 @@ struct HintOverlayView: View {
                     height: first.to.h * sy
                 )
                 ZStack {
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color(hex: fromColorHex).opacity(fillOp))
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(fromCol.opacity(fillOp))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 4)
-                                .stroke(Color(hex: fromColorHex).opacity(strokeOp), lineWidth: lw)
+                            RoundedRectangle(cornerRadius: 3)
+                                .stroke(fromCol.opacity(strokeOp), lineWidth: lw)
                         )
                         .frame(width: max(4, fRect.width - 2), height: max(4, fRect.height - 2))
                         .position(x: fRect.midX, y: fRect.midY)
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color(hex: toColorHex).opacity(fillOp))
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(toCol.opacity(fillOp))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 4)
-                                .stroke(Color(hex: toColorHex).opacity(strokeOp), lineWidth: lw)
+                            RoundedRectangle(cornerRadius: 3)
+                                .stroke(toCol.opacity(strokeOp), lineWidth: lw)
                         )
                         .frame(width: max(4, tRect.width - 2), height: max(4, tRect.height - 2))
                         .position(x: tRect.midX, y: tRect.midY)

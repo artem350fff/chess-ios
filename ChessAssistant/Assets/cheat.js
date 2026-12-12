@@ -2570,8 +2570,14 @@
 
     // Pulled by the host on a timer. No DOM node, no console channel, no bridge
     // object visible to the page.
+    function isLightSq(sq) {
+        var f = FILES.indexOf(sq.charAt(0));
+        var r = parseInt(sq.charAt(1), 10) - 1;
+        return ((f + r) & 1) === 1;
+    }
+
     CF.getHintState = function () {
-        if (CF.proctor || CF.stealth) return null;
+        if (CF.proctor) return null;
         if (!CF.enabled || !CF.hint || !CF.marker || !CF.display.length) return null;
         var board = getBoardEl();
         if (!board) return null;
@@ -2579,9 +2585,13 @@
         var arrows = [];
         for (var i = 0; i < CF.display.length; i++) {
             var d = CF.display[i];
+            var fromSq = d.mv.slice(0, 2);
+            var toSq = d.mv.slice(2, 4);
             arrows.push({
-                from: squareRect(d.mv.slice(0, 2), g),
-                to: squareRect(d.mv.slice(2, 4), g),
+                from: squareRect(fromSq, g),
+                to: squareRect(toSq, g),
+                fromLight: isLightSq(fromSq),
+                toLight: isLightSq(toSq),
                 mv: d.mv.slice(0, 4),
                 label: (CF.config.accuracyOn && d.acc != null) ? String(d.acc) + '%' : '',
                 main: !!d.main

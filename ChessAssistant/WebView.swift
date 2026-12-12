@@ -189,7 +189,7 @@ struct WebView: UIViewRepresentable {
         var lastReloadTrigger = 0
         var lastMenuTrigger = 0
         var lastBackTrigger = 0
-        var lastStealth = false
+        var lastStealth = true
         private let savedCfgKey = "ca_saved_cfg"
         private var lastConfigJSON: String?
         private var hasRestoredCurrentPage = false
@@ -314,8 +314,12 @@ struct WebView: UIViewRepresentable {
 
         private func pollHints() {
             guard let wv = mainWebView else { return }
+            let stealthFlag = lastStealth ? "true" : "false"
             let js = """
             (function(){
+                if (window.__qx && window.__qx.setStealth && !!window.__qx.stealth !== \(stealthFlag)) {
+                    window.__qx.setStealth(\(stealthFlag));
+                }
                 var guiCfg = (window.__qxGui && window.__qxGui.state) ? window.__qxGui.state().cfg : null;
                 if (guiCfg && window.__qx && window.__qx.setConfig) {
                     var s = JSON.stringify(guiCfg);
@@ -350,7 +354,7 @@ struct WebView: UIViewRepresentable {
                             if let tc = guiCfg["toColor"] as? String { self.toColor = tc }
                             if let ac = guiCfg["arrowColor"] as? String { self.arrowColor = ac }
                             self.autoActive = (guiCfg["auto"] as? Bool) ?? false
-                            self.showStealthDot = (guiCfg["stealthDot"] as? Bool) ?? true
+                            self.showStealthDot = false
                             if let cfgData = try? JSONSerialization.data(withJSONObject: guiCfg, options: [.sortedKeys]),
                                let cfgJson = String(data: cfgData, encoding: .utf8),
                                cfgJson != self.lastConfigJSON {
@@ -387,13 +391,17 @@ struct WebView: UIViewRepresentable {
                         let label = (item["label"] as? String) ?? ""
                         let mv = (item["mv"] as? String) ?? ""
                         let main = (item["main"] as? Bool) ?? false
+                        let fromLight = (item["fromLight"] as? Bool) ?? false
+                        let toLight = (item["toLight"] as? Bool) ?? false
                         return HintArrow(
                             index: idx,
                             from: HintRect(x: fx, y: fy, w: fw, h: fh),
                             to: HintRect(x: tx, y: ty, w: tw, h: th),
                             mv: mv,
                             label: label,
-                            main: main
+                            main: main,
+                            fromLight: fromLight,
+                            toLight: toLight
                         )
                     }
                     let delaySec = (dict["delaySec"] as? NSNumber)?.intValue ?? 0
