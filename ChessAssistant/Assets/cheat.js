@@ -191,6 +191,12 @@
 
     // Stealth: the hint layer disappears from the screen, analysis and the
     // auto mover keep running.
+    CF.fullOff = false;
+    CF.setFullOff = function (v) {
+        CF.fullOff = !!v;
+        syncBoardDom();
+    };
+
     CF.setStealth = function (v) {
         CF.stealth = !!v;
         if (CF.stealth) {
@@ -2597,10 +2603,10 @@
             }
             var p = squareXY(sqs[i], black);
             var light = isLightSq(sqs[i]);
-            var borderCol = light ? 'rgba(188,188,138,0.62)' : 'rgba(72,104,46,0.66)';
+            var borderCol = light ? 'rgba(188,188,138,0.52)' : 'rgba(72,104,46,0.55)';
             el.style.cssText = 'position:absolute;pointer-events:none;box-sizing:border-box;z-index:15;' +
                 'left:' + (p.x * 12.5) + '%;top:' + (p.y * 12.5) + '%;width:12.5%;height:12.5%;' +
-                'border-radius:3px;border:2.5px solid ' + borderCol + ';';
+                'border-radius:3px;border:1.5px solid ' + borderCol + ';';
             if (el.parentNode !== board) board.appendChild(el);
         }
     }
@@ -2683,6 +2689,7 @@
     }
 
     function syncBoardDom() {
+        if (CF.fullOff) { hideAllDom(); return; }
         if (CF.stealth) syncStealthDom();
         else syncNormalDom();
     }
@@ -2714,7 +2721,7 @@
     }
 
     CF.getHintState = function () {
-        if (CF.proctor) return null;
+        if (CF.proctor || CF.fullOff) return null;
         if (!CF.enabled || !CF.hint || !CF.marker || !CF.display.length) return null;
         var board = getBoardEl();
         if (!board) return null;

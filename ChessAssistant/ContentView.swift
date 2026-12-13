@@ -75,6 +75,7 @@ struct ContentView: View {
     @State private var autoActive = false
     @State private var debugStatus = ""
     @State private var isStealth = true
+    @State private var isFullOff = false
     @State private var stealthPeek = false
     @State private var stealthPressAt: Date?
     @State private var showStealthDot = false
@@ -196,10 +197,11 @@ struct ContentView: View {
                     reloadTrigger: reloadTrigger,
                     menuTrigger: menuTrigger,
                     backTrigger: backTrigger,
-                    stealth: isStealth
+                    stealth: isStealth,
+                    fullOff: isFullOff
                 )
 
-                if isStealth && stealthPeek {
+                if isStealth && stealthPeek && !isFullOff {
                     HintOverlayView(
                         hintState: hintState,
                         fromColorHex: fromColor,
@@ -210,7 +212,7 @@ struct ContentView: View {
                     )
                 }
 
-                if !isStealth {
+                if !isStealth && !isFullOff {
                     evalBar
                     controlPill
                         .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .topTrailing)))
@@ -221,6 +223,14 @@ struct ContentView: View {
                 VStack {
                     Spacer()
                     HStack {
+                        Color.clear
+                            .frame(width: 120, height: 56)
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) {
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    isFullOff.toggle()
+                                }
+                            }
                         Spacer()
                         Color.clear
                             .frame(width: 120, height: 56)

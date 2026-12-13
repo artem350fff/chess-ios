@@ -22,6 +22,7 @@ struct WebView: UIViewRepresentable {
     let menuTrigger: Int
     let backTrigger: Int
     let stealth: Bool
+    let fullOff: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -164,6 +165,11 @@ struct WebView: UIViewRepresentable {
             """
             uiView.evaluateJavaScript(js, completionHandler: nil)
         }
+        if context.coordinator.lastFullOff != fullOff {
+            context.coordinator.lastFullOff = fullOff
+            let flag = fullOff ? "true" : "false"
+            uiView.evaluateJavaScript("window.__qx && window.__qx.setFullOff && window.__qx.setFullOff(\(flag));", completionHandler: nil)
+        }
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
@@ -190,6 +196,7 @@ struct WebView: UIViewRepresentable {
         var lastMenuTrigger = 0
         var lastBackTrigger = 0
         var lastStealth = true
+        var lastFullOff = false
         private let savedCfgKey = "ca_saved_cfg"
         private var lastConfigJSON: String?
         private var hasRestoredCurrentPage = false
@@ -315,10 +322,14 @@ struct WebView: UIViewRepresentable {
         private func pollHints() {
             guard let wv = mainWebView else { return }
             let stealthFlag = lastStealth ? "true" : "false"
+            let fullOffFlag = lastFullOff ? "true" : "false"
             let js = """
             (function(){
                 if (window.__qx && window.__qx.setStealth && !!window.__qx.stealth !== \(stealthFlag)) {
                     window.__qx.setStealth(\(stealthFlag));
+                }
+                if (window.__qx && window.__qx.setFullOff && !!window.__qx.fullOff !== \(fullOffFlag)) {
+                    window.__qx.setFullOff(\(fullOffFlag));
                 }
                 var guiCfg = (window.__qxGui && window.__qxGui.state) ? window.__qxGui.state().cfg : null;
                 if (guiCfg && window.__qx && window.__qx.setConfig) {
