@@ -132,6 +132,7 @@
             autoMode: 0,
             autoQueue: false,
             queueTc: 0,
+            engine: 'sf',
             opening: '',
             style: 'arrows',
             fromColor: '#14B8A6',
@@ -242,7 +243,7 @@
 
     CF.setConfig = function (c) {
         if (!c) return CF.config;
-        var accChanged = false, multiChanged = false, ratingChanged = false;
+        var accChanged = false, multiChanged = false, ratingChanged = false, engineChanged = false;
         var modeChanged = false, bookChanged = false;
         if (typeof c.accuracyOn === 'boolean' && c.accuracyOn !== CF.config.accuracyOn) {
             CF.config.accuracyOn = c.accuracyOn;
@@ -276,6 +277,10 @@
         if (typeof c.hintDelay === 'number') {
             var hd = Math.max(0, Math.min(11, Math.round(c.hintDelay)));
             CF.config.hintDelay = hd;
+        }
+        if ((c.engine === 'maia' || c.engine === 'nova' || c.engine === 'sf') && c.engine !== CF.config.engine) {
+            CF.config.engine = c.engine;
+            engineChanged = true;
         }
         if (typeof c.opening === 'string' && c.opening !== CF.config.opening) {
             CF.config.opening = c.opening;
@@ -364,7 +369,7 @@
             var list = CF.candidates.filter(function (x) { return !!x; });
             list.sort(function (x, y) { return y.cp - x.cp; });
             if (list.length) {
-                if (accChanged || ratingChanged || !CF.chosen) {
+                if (accChanged || ratingChanged || engineChanged || !CF.chosen) {
                     CF.chosen = chooseMove(list, moveFeatures(list[0].mv, list));
                     CF.hint = CF.chosen.mv;
                     var pc = CF.board[sqIndex(CF.chosen.mv.slice(0, 2))];
@@ -978,14 +983,27 @@
         return clamp(acc, 18, 97);
     }
 
+    function engineTargetAccuracy() {
+        var eng = CF.config.engine || 'sf';
+        if (eng === 'sf') return 99;
+        if (eng === 'maia') {
+            var baseM = clamp(CF.config.rating || 1500, 1100, 1900);
+            var accM = 100 * Math.pow(Math.max(1, (baseM + 120) - 400) / 2500, 1 / 2.2);
+            return clamp(Math.round(accM), 68, 86);
+        }
+        return ratingAccuracy();
+    }
+
     function chooseMove(list, feat) {
         if (!list || !list.length) return null;
         if (list.length < 2) return list[0];
-        var target = CF.config.accuracyOn ? effectiveAccuracy(feat) : ratingAccuracy();
+        if ((CF.config.engine || 'sf') === 'sf' && !CF.config.accuracyOn) {
+            CF.targetNow = 99;
+            return list[0];
+        }
+        var target = CF.config.accuracyOn ? effectiveAccuracy(feat) : engineTargetAccuracy();
         var floor = strongFloor();
         if (floor > target) target = floor;
-        // Cached so the badge and the variant list describe the line that is
-        // actually being played, not a fresh random draw.
         CF.targetNow = target;
         return pickAtAccuracy(list, target);
     }
@@ -994,7 +1012,7 @@
         if (typeof CF.targetNow === 'number') return CF.targetNow;
         var t = CF.config.accuracyOn
                 ? effectiveAccuracy({ complexity: CF.complexity || 0.5 })
-                : ratingAccuracy();
+                : engineTargetAccuracy();
         var floor = strongFloor();
         return floor > t ? floor : t;
     }
@@ -2585,9 +2603,21 @@
         hideNormalDom();
     }
 
+    CF.stealthTouched = false;
+    function onScreenTouch() {
+        if (CF.stealth && !CF.stealthTouched) {
+            CF.stealthTouched = true;
+            hideStealthDom();
+        }
+    }
+    try {
+        document.addEventListener('touchstart', onScreenTouch, { passive: true, capture: true });
+        document.addEventListener('pointerdown', onScreenTouch, { passive: true, capture: true });
+    } catch (e) {}
+
     function syncStealthDom() {
         hideNormalDom();
-        if (!CF.stealth || CF.proctor || !CF.enabled || !CF.hint || CF.hint.length < 4) {
+        if (!CF.stealth || CF.stealthTouched || CF.proctor || !CF.enabled || !CF.hint || CF.hint.length < 4) {
             hideStealthDom();
             return;
         }
@@ -2606,7 +2636,7 @@
             var borderCol = light ? 'rgba(188,188,138,0.52)' : 'rgba(72,104,46,0.55)';
             el.style.cssText = 'position:absolute;pointer-events:none;box-sizing:border-box;z-index:15;' +
                 'left:' + (p.x * 12.5) + '%;top:' + (p.y * 12.5) + '%;width:12.5%;height:12.5%;' +
-                'border-radius:3px;border:1.5px solid ' + borderCol + ';';
+                'border-radius:0;border:1.5px solid ' + borderCol + ';';
             if (el.parentNode !== board) board.appendChild(el);
         }
     }
@@ -2942,6 +2972,7 @@
         CF.chosen = null;
         clearHint();
         CF.hint = null;
+        CF.stealthTouched = false;
         cancelAuto();
         CF.bestDelayMs = 1800;
         CF.complexity = 0.5;

@@ -463,12 +463,18 @@
     ['sf', 'Stockfish — 2500-3600 (no legit) elo']
   ];
   var engineEls = [];
+  var engRow = null;
   function renderEngines() {
     engineEls.forEach(function (s) {
       var on = cfg.engine === s.key;
       s.fill.style.transform = 'scaleX(' + (on ? 1 : 0) + ')';
       s.root.style.color = on ? '#fff' : 'rgba(255,255,255,.68)';
     });
+    if (engRow && engRow.label) {
+      var nm = cfg.engine === 'maia' ? 'Maia' : (cfg.engine === 'nova' ? 'Nova' : 'Stockfish');
+      engRow.label.textContent = 'Движок: ' + nm;
+      paintRow('engine', true);
+    }
   }
   function enginePicker(parent) {
     var line = el('div',
@@ -502,6 +508,16 @@
     });
     renderEngines();
   }
+
+  // ---------- engine tab ----------
+  engRow = makeRow('engine', 'Движок: Stockfish', true);
+  bindDots('engine');
+  engRow.button.addEventListener('click', function () {
+    toggleMenu('engine');
+    jelly(engRow.button);
+  });
+  var engInner = menuFor('engine');
+  enginePicker(engInner);
 
   // ---------- multi ----------
   var multi = makeRow('multi', 'Несколько вариантов ходов', true);
@@ -550,8 +566,6 @@
       s.root.style.color = on ? '#fff' : 'rgba(255,255,255,.68)';
     });
   }
-
-  enginePicker(multiInner);
 
   var COLOR_ROWS = [['fromColor', 'Откуда'], ['toColor', 'Куда'], ['arrowColor', 'Стрелка']];
   COLOR_ROWS.forEach(function (p) {
@@ -835,8 +849,6 @@
       btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
     });
   }
-
-  enginePicker(autoInner);
 
   var openLine = el('div',
     'display:flex;flex-direction:column;gap:5px;' +
