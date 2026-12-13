@@ -199,14 +199,16 @@ struct ContentView: View {
                     stealth: isStealth
                 )
 
-                HintOverlayView(
-                    hintState: hintState,
-                    fromColorHex: fromColor,
-                    toColorHex: toColor,
-                    arrowColorHex: arrowColor,
-                    visible: !isStealth,
-                    stealthPeek: stealthPeek
-                )
+                if isStealth && stealthPeek {
+                    HintOverlayView(
+                        hintState: hintState,
+                        fromColorHex: fromColor,
+                        toColorHex: toColor,
+                        arrowColorHex: arrowColor,
+                        visible: false,
+                        stealthPeek: true
+                    )
+                }
 
                 if !isStealth {
                     evalBar

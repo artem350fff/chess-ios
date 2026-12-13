@@ -195,11 +195,11 @@
         CF.stealth = !!v;
         if (CF.stealth) {
             status('СТЕЛС');
-            syncStealthDom();
+            syncBoardDom();
         } else {
             status('ХИНТ ВКЛ');
-            hideStealthDom();
             drawHint();
+            syncBoardDom();
         }
     };
 
@@ -321,6 +321,7 @@
         if (typeof c.fromColor === 'string') CF.config.fromColor = c.fromColor;
         if (typeof c.toColor === 'string') CF.config.toColor = c.toColor;
         if (typeof c.arrowColor === 'string') CF.config.arrowColor = c.arrowColor;
+        syncBoardDom();
 
         if (bookChanged && CF.board && CF.side === CF.myColor) {
             // A newly saved line may already cover the position on screen.
@@ -2556,6 +2557,9 @@
     }
 
     var stealthEls = [null, null];
+    var normalWrap = null;
+    var VAR_PAL = ['#14B8A6', '#F59E0B', '#8B5CF6', '#F43F5E', '#38BDF8', '#10B981'];
+
     function hideStealthDom() {
         for (var i = 0; i < 2; i++) {
             if (stealthEls[i] && stealthEls[i].parentNode) {
@@ -2564,7 +2568,19 @@
         }
     }
 
+    function hideNormalDom() {
+        if (normalWrap && normalWrap.parentNode) {
+            normalWrap.parentNode.removeChild(normalWrap);
+        }
+    }
+
+    function hideAllDom() {
+        hideStealthDom();
+        hideNormalDom();
+    }
+
     function syncStealthDom() {
+        hideNormalDom();
         if (!CF.stealth || CF.proctor || !CF.enabled || !CF.hint || CF.hint.length < 4) {
             hideStealthDom();
             return;
@@ -2581,30 +2597,112 @@
             }
             var p = squareXY(sqs[i], black);
             var light = isLightSq(sqs[i]);
-            var borderCol = light ? 'rgba(202,202,158,0.40)' : 'rgba(84,116,56,0.44)';
+            var borderCol = light ? 'rgba(188,188,138,0.62)' : 'rgba(72,104,46,0.66)';
             el.style.cssText = 'position:absolute;pointer-events:none;box-sizing:border-box;z-index:15;' +
                 'left:' + (p.x * 12.5) + '%;top:' + (p.y * 12.5) + '%;width:12.5%;height:12.5%;' +
-                'border-radius:3px;border:1.5px solid ' + borderCol + ';';
+                'border-radius:3px;border:2.5px solid ' + borderCol + ';';
             if (el.parentNode !== board) board.appendChild(el);
         }
+    }
+
+    function syncNormalDom() {
+        hideStealthDom();
+        if (CF.stealth || CF.proctor || !CF.enabled || !CF.hint || !CF.display.length) {
+            hideNormalDom();
+            return;
+        }
+        var board = getBoardEl();
+        if (!board) { hideNormalDom(); return; }
+        var black = isBlackBottom(board);
+        if (!normalWrap) {
+            normalWrap = document.createElement('div');
+            normalWrap.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:16;overflow:hidden;';
+        }
+        var html = '';
+        var mode = CF.config.style || 'squares';
+        var fromColMain = CF.config.fromColor || '#14B8A6';
+        var toColMain = CF.config.toColor || '#14B8A6';
+        var arrowColMain = CF.config.arrowColor || '#14B8A6';
+
+        for (var i = 0; i < CF.display.length; i++) {
+            var d = CF.display[i];
+            var f = squareXY(d.mv.slice(0, 2), black);
+            var t = squareXY(d.mv.slice(2, 4), black);
+            var fc = (i === 0 || d.main) ? fromColMain : VAR_PAL[i % VAR_PAL.length];
+            var tc = (i === 0 || d.main) ? toColMain : VAR_PAL[i % VAR_PAL.length];
+            if (mode === 'squares') {
+                var fop = d.main ? '0.32' : '0.18';
+                html += '<div style="position:absolute;box-sizing:border-box;left:' + (f.x * 12.5) + '%;top:' + (f.y * 12.5) +
+                    '%;width:12.5%;height:12.5%;border-radius:4px;border:2px solid ' + fc + ';background:' + fc + ';opacity:' + fop + ';"></div>';
+                html += '<div style="position:absolute;box-sizing:border-box;left:' + (t.x * 12.5) + '%;top:' + (t.y * 12.5) +
+                    '%;width:12.5%;height:12.5%;border-radius:4px;border:2px solid ' + tc + ';background:' + tc + ';opacity:' + fop + ';"></div>';
+            } else if (d.main) {
+                html += '<div style="position:absolute;box-sizing:border-box;left:' + (t.x * 12.5) + '%;top:' + (t.y * 12.5) +
+                    '%;width:12.5%;height:12.5%;border-radius:4px;border:2px solid ' + tc + ';opacity:0.65;"></div>';
+            }
+        }
+
+        html += '<svg viewBox="0 0 800 800" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;">';
+        for (var j = CF.display.length - 1; j >= 0; j--) {
+            var dj = CF.display[j];
+            var fj = squareXY(dj.mv.slice(0, 2), black);
+            var tj = squareXY(dj.mv.slice(2, 4), black);
+            var ac = (j === 0 || dj.main) ? arrowColMain : VAR_PAL[j % VAR_PAL.length];
+            var x1 = fj.x * 100 + 50, y1 = fj.y * 100 + 50;
+            var x2 = tj.x * 100 + 50, y2 = tj.y * 100 + 50;
+            var dx = x2 - x1, dy = y2 - y1, dist = Math.hypot(dx, dy);
+            if (dist < 2) continue;
+            var ang = Math.atan2(dy, dx);
+            var lw = dj.main ? 14 : 9;
+            var hl = dj.main ? 36 : 26;
+            var sx1 = x1 + Math.cos(ang) * 12, sy1 = y1 + Math.sin(ang) * 12;
+            var sx2 = x2 - Math.cos(ang) * (hl * 0.65), sy2 = y2 - Math.sin(ang) * (hl * 0.65);
+            var p1x = x2 - hl * Math.cos(ang - Math.PI / 6), p1y = y2 - hl * Math.sin(ang - Math.PI / 6);
+            var p2x = x2 - hl * Math.cos(ang + Math.PI / 6), p2y = y2 - hl * Math.sin(ang + Math.PI / 6);
+            var op = dj.main ? '0.90' : '0.72';
+            html += '<line x1="' + sx1 + '" y1="' + sy1 + '" x2="' + sx2 + '" y2="' + sy2 + '" stroke="rgba(0,0,0,0.42)" stroke-width="' + (lw + 4) + '" stroke-linecap="round"/>';
+            html += '<line x1="' + sx1 + '" y1="' + sy1 + '" x2="' + sx2 + '" y2="' + sy2 + '" stroke="' + ac + '" stroke-opacity="' + op + '" stroke-width="' + lw + '" stroke-linecap="round"/>';
+            html += '<polygon points="' + x2 + ',' + y2 + ' ' + p1x + ',' + p1y + ' ' + p2x + ',' + p2y + '" fill="' + ac + '" fill-opacity="' + op + '" stroke="rgba(0,0,0,0.42)" stroke-width="2" stroke-linejoin="round"/>';
+        }
+        html += '</svg>';
+
+        if (CF.config.accuracyOn) {
+            for (var k = 0; k < CF.display.length; k++) {
+                var dk = CF.display[k];
+                if (dk.acc == null) continue;
+                var tk = squareXY(dk.mv.slice(2, 4), black);
+                var bc = (k === 0 || dk.main) ? arrowColMain : VAR_PAL[k % VAR_PAL.length];
+                var txt = CF.display.length > 1 ? ('#' + (k + 1) + ' ' + dk.acc + '%') : (dk.acc + '%');
+                html += '<div style="position:absolute;left:' + (tk.x * 12.5 + 1) + '%;top:' + (tk.y * 12.5 + 0.5) +
+                    '%;padding:1px 4px;border-radius:999px;background:rgba(0,0,0,0.78);color:#fff;font:700 10px/1.2 system-ui,sans-serif;border:1px solid ' + bc + ';white-space:nowrap;">' + txt + '</div>';
+            }
+        }
+
+        normalWrap.innerHTML = html;
+        if (normalWrap.parentNode !== board) board.appendChild(normalWrap);
+    }
+
+    function syncBoardDom() {
+        if (CF.stealth) syncStealthDom();
+        else syncNormalDom();
     }
 
     function clearHint() {
         CF.marker = false;
         CF.display = [];
-        hideStealthDom();
+        hideAllDom();
     }
 
     function drawHint() {
         CF.marker = false;
-        if (!CF.hint || !CF.enabled) { hideStealthDom(); return; }
+        if (!CF.hint || !CF.enabled) { hideAllDom(); return; }
         var board = getBoardEl();
-        if (!board) { hideStealthDom(); return; }
+        if (!board) { hideAllDom(); return; }
         var g = boardGeom(board);
         CF.markerRect = g.left + '|' + g.top + '|' + g.w + '|' + g.h + '|' + g.s
                 + '|' + g.black;
         CF.marker = true;
-        syncStealthDom();
+        syncBoardDom();
     }
 
     // Pulled by the host on a timer. No DOM node, no console channel, no bridge
