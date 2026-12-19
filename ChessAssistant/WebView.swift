@@ -314,7 +314,7 @@ struct WebView: UIViewRepresentable {
                 }
             }
             hintTimer?.invalidate()
-            hintTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
+            hintTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                 self?.pollHints()
             }
         }
