@@ -2615,7 +2615,19 @@
         document.addEventListener('pointerdown', onScreenTouch, { passive: true, capture: true });
     } catch (e) {}
 
+    function ensureNoYellowCss() {
+        try {
+            if (document.getElementById('qx-no-yellow')) return;
+            var st = document.createElement('style');
+            st.id = 'qx-no-yellow';
+            st.textContent = 'wc-chess-board .highlight, chess-board .highlight, .board .highlight { opacity: 0 !important; background-color: transparent !important; }';
+            (document.head || document.documentElement).appendChild(st);
+        } catch (e) {}
+    }
+    ensureNoYellowCss();
+
     function syncStealthDom() {
+        ensureNoYellowCss();
         hideNormalDom();
         if (!CF.stealth || CF.stealthTouched || CF.proctor || !CF.enabled || !CF.hint || CF.hint.length < 4) {
             hideStealthDom();
@@ -2633,10 +2645,7 @@
             }
             var p = squareXY(sqs[i], black);
             var light = isLightSq(sqs[i]);
-            var isYellow = !!board.querySelector('.highlight.square-' + absSq(sqs[i]));
-            var borderCol = isYellow
-                ? (light ? 'rgba(216,214,72,0.55)' : 'rgba(164,178,32,0.58)')
-                : (light ? 'rgba(188,188,138,0.52)' : 'rgba(72,104,46,0.55)');
+            var borderCol = light ? 'rgba(188,188,138,0.52)' : 'rgba(72,104,46,0.55)';
             el.style.cssText = 'position:absolute;pointer-events:none;box-sizing:border-box;z-index:15;' +
                 'left:' + (p.x * 12.5) + '%;top:' + (p.y * 12.5) + '%;width:12.5%;height:12.5%;' +
                 'border-radius:0;border:1.5px solid ' + borderCol + ';';
