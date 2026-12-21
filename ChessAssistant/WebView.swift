@@ -67,6 +67,46 @@ struct WebView: UIViewRepresentable {
             forMainFrameOnly: true
         ))
 
+        let noYellowJS = """
+        (function() {
+            var CSS = 'wc-chess-board .highlight, chess-board .highlight, .board .highlight, [data-test-element="highlight"], wc-chess-board .last-move, chess-board .last-move, .highlight[style*="255, 255"], .highlight[style*="246, 246"], .highlight[style*="186, 202"], .highlight[style*="f6f669" i], .highlight[style*="baca2b" i], .highlight[style*="ffff33" i], .highlight[style*="ffff00" i] { opacity: 0 !important; background: transparent !important; background-color: transparent !important; visibility: hidden !important; }';
+            function inject(root) {
+                if (!root) return;
+                try {
+                    if (root.getElementById && root.getElementById('qx-no-yellow')) return;
+                    if (root.querySelector && root.querySelector('#qx-no-yellow')) return;
+                    var st = document.createElement('style');
+                    st.id = 'qx-no-yellow';
+                    st.textContent = CSS;
+                    (root.head || root.documentElement || root).appendChild(st);
+                } catch (e) {}
+            }
+            inject(document);
+            function scan() {
+                inject(document);
+                var boards = document.querySelectorAll('wc-chess-board, chess-board');
+                for (var i = 0; i < boards.length; i++) {
+                    var b = boards[i];
+                    if (b.shadowRoot) inject(b.shadowRoot);
+                    var hs = b.querySelectorAll ? b.querySelectorAll('.highlight, [data-test-element="highlight"], .last-move') : [];
+                    for (var j = 0; j < hs.length; j++) {
+                        hs[j].style.setProperty('opacity', '0', 'important');
+                        hs[j].style.setProperty('background', 'transparent', 'important');
+                        hs[j].style.setProperty('background-color', 'transparent', 'important');
+                        hs[j].style.setProperty('visibility', 'hidden', 'important');
+                    }
+                }
+            }
+            document.addEventListener('DOMContentLoaded', scan);
+            setInterval(scan, 250);
+        })();
+        """
+        contentController.addUserScript(WKUserScript(
+            source: noYellowJS,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        ))
+
         for name in ["cheat", "gui"] {
             if let path = Bundle.main.path(forResource: name, ofType: "js"),
                let source = try? String(contentsOfFile: path, encoding: .utf8) {

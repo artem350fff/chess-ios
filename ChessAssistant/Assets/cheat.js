@@ -2615,25 +2615,44 @@
         document.addEventListener('pointerdown', onScreenTouch, { passive: true, capture: true });
     } catch (e) {}
 
-    function ensureNoYellowCss() {
+    function ensureNoYellowCss(root) {
         try {
-            if (document.getElementById('qx-no-yellow')) return;
-            var st = document.createElement('style');
+            var doc = root || document;
+            if (doc.getElementById && doc.getElementById('qx-no-yellow')) return;
+            if (doc.querySelector && doc.querySelector('#qx-no-yellow')) return;
+            var st = (doc.ownerDocument || document).createElement('style');
             st.id = 'qx-no-yellow';
-            st.textContent = 'wc-chess-board .highlight, chess-board .highlight, .board .highlight { opacity: 0 !important; background-color: transparent !important; }';
-            (document.head || document.documentElement).appendChild(st);
+            st.textContent = 'wc-chess-board .highlight, chess-board .highlight, .board .highlight, [data-test-element="highlight"], wc-chess-board .last-move, chess-board .last-move { opacity: 0 !important; background: transparent !important; background-color: transparent !important; visibility: hidden !important; }';
+            (doc.head || doc.documentElement || doc).appendChild(st);
         } catch (e) {}
     }
-    ensureNoYellowCss();
+    ensureNoYellowCss(document);
+
+    function hideYellowNodes(board) {
+        if (!board) return;
+        try {
+            ensureNoYellowCss(board.ownerDocument || document);
+            if (board.shadowRoot) ensureNoYellowCss(board.shadowRoot);
+            var scope = board.shadowRoot || board;
+            var hs = scope.querySelectorAll('.highlight, [data-test-element="highlight"], .last-move');
+            for (var i = 0; i < hs.length; i++) {
+                hs[i].style.setProperty('opacity', '0', 'important');
+                hs[i].style.setProperty('background', 'transparent', 'important');
+                hs[i].style.setProperty('background-color', 'transparent', 'important');
+                hs[i].style.setProperty('visibility', 'hidden', 'important');
+            }
+        } catch (e) {}
+    }
 
     function syncStealthDom() {
-        ensureNoYellowCss();
+        ensureNoYellowCss(document);
         hideNormalDom();
+        var board = getBoardEl();
+        if (board) hideYellowNodes(board);
         if (!CF.stealth || CF.stealthTouched || CF.proctor || !CF.enabled || !CF.hint || CF.hint.length < 4) {
             hideStealthDom();
             return;
         }
-        var board = getBoardEl();
         if (!board) { hideStealthDom(); return; }
         var black = isBlackBottom(board);
         var sqs = [CF.hint.slice(0, 2), CF.hint.slice(2, 4)];
