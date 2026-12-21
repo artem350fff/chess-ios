@@ -1127,28 +1127,8 @@
     } catch (e) { return null; }
   }
   function showToast(txt) {
-    if (window.__qx && window.__qx.stealth) {
-      if (toastShown) hideToast();
-      return;
-    }
-    if (toastText.textContent !== txt) toastText.textContent = txt;
-    if (toastShown) return;
-    toastShown = true;
-    if (toastTimer) { clearTimeout(toastTimer); toastTimer = 0; }
-    // Into the DOM only while it is actually on screen.
-    if (!toast.parentNode) document.documentElement.appendChild(toast);
-    toast.style.display = 'flex';
-    requestAnimationFrame(function () {
-      toast.style.opacity = '1';
-      toast.style.transform = 'translate(-50%,0)';
-      if (!reduced() && toast.animate) {
-        toast.animate([
-          { opacity: 0, transform: 'translate(-50%,14px) scale(.94)' },
-          { opacity: 1, transform: 'translate(-50%,-2px) scale(1.015)', offset: .7 },
-          { opacity: 1, transform: 'translate(-50%,0) scale(1)' }
-        ], { duration: 280, easing: EASE });
-      }
-    });
+    if (toastShown) hideToast();
+    return;
   }
   function hideToast() {
     if (!toastShown) return;
@@ -1163,20 +1143,8 @@
   }
 
   setInterval(function () {
-    var g = guiState();
-    if (g && g.our && !g.proctor && !g.stealth && ((g.autoMode | 0) === 3 || !g.auto)) {
-      // Red while the suggested move is still "powering up", green the moment
-      // the countdown reaches zero.
-      var ready = (g.delaySec | 0) <= 0;
-      toast.style.boxShadow = ready
-        ? '0 0 0 1.5px #22c55e, 0 12px 30px rgba(0,0,0,.35)'
-        : '0 0 0 1.5px #ef4444, 0 12px 30px rgba(0,0,0,.35)';
-      toastText.style.color = ready ? '#22c55e' : TEXT;
-      showToast('Лучший ход - через ' + g.delaySec + ' секунд.');
-    } else {
-      hideToast();
-    }
-  }, 240);
+    hideToast();
+  }, 1000);
 
   // ---------- open / close / apply ----------
   function notifyNativeClose() {
